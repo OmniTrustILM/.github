@@ -597,6 +597,7 @@ Standardized across all repos via `labels.yml` and label-sync automation.
 | `new-feature` | Wholly new functionality (manually applied to distinguish from enhancements in release notes) | Manual |
 | `enhancement` | Improvement to existing functionality (auto-applied by Feature template; replace with `new-feature` if the Feature is wholly new) | Feature template |
 | `bug` | Bug fix | Bug template |
+| `escaped` | Bug already present in a released version (escaped defect), next to `bug` on the issue | QA, when filing or triaging a bug |
 | `refactoring` | Code quality | Manual |
 | `dependencies` | Dependency updates | Renovate, Mend |
 | `performance` | Performance related | Manual |

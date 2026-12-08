@@ -16,6 +16,9 @@
 - name: enhancement
   color: "3b82f6"
   description: "Improvement to existing functionality"
+- name: escaped
+  color: "f59e0b"
+  description: "Bug already present in a released version (escaped defect)"
 - name: good first issue
   color: "7dd3fc"
   description: "Good for newcomers"
