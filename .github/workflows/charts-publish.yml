@@ -218,10 +218,16 @@ jobs:
 
             # Keep a floating 0.0.0 tag pointed at the latest branch push, so a
             # cluster tracking "develop" always resolves the newest build. Tagging the
-            # digest moves the tag in one registry-neutral request.
+            # digest moves the tag in one registry-neutral request; a run whose commit
+            # is no longer the branch head leaves the tag to the newer run.
             if [[ "${{ github.ref_type }}" == "branch" ]]; then
-              echo "Point develop tag 0.0.0 at $digest"
-              oras tag "$HELM_OCI_REGISTRY/$HELM_OCI_REPOSITORY/$name@$digest" 0.0.0
+              branch_head=$(git ls-remote origin "refs/heads/${GITHUB_REF_NAME}" | cut -f1)
+              if [[ "$branch_head" == "$GITHUB_SHA" ]]; then
+                echo "Point develop tag 0.0.0 at $digest"
+                oras tag "$HELM_OCI_REGISTRY/$HELM_OCI_REPOSITORY/$name@$digest" 0.0.0
+              else
+                echo "Branch moved on to $branch_head: leaving develop tag 0.0.0 to the newer run"
+              fi
             fi
           }
 
