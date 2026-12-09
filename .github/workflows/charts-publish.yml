@@ -80,23 +80,34 @@ jobs:
 
       - name: Detect changed charts
         id: detect-changes
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
             echo "Detected tag push: ${GITHUB_REF}"
 
-            last_tag=$(git for-each-ref --sort=-creatordate --count=2 --format="%(refname:short)" "refs/tags/*" | sed -n '2p')
-            echo "Last tag: $last_tag"
-            echo "last_tag=$last_tag" >> "$GITHUB_ENV"
-
-            if [[ -n "$last_tag" ]]; then
-              changed=$(ct list-changed --target-branch "$TARGET_BRANCH" --since "$last_tag" --chart-dirs "$CHART_DIRS")
-            else
-              echo "No previous tag: publishing every chart"
-              changed=$(IFS=,; for dir in $CHART_DIRS; do find "$dir" -mindepth 2 -maxdepth 2 -name Chart.yaml -exec dirname {} \;; done | sort)
-            fi
+            # The nearest earlier tag in this release's own history, so rerunning an
+            # older release after a newer tag exists still compares against its predecessor.
+            since=$(git describe --tags --abbrev=0 "${GITHUB_SHA}^" 2>/dev/null || true)
+            echo "Previous tag: ${since:-none}"
           else
             echo "Detected branch push"
-            changed=$(ct list-changed --target-branch "$TARGET_BRANCH" --since HEAD^1 --chart-dirs "$CHART_DIRS")
+            # Compare with the commit before the push, so every commit of a multi-commit
+            # push counts; fall back to the parent when that commit is unknown.
+            if [[ -n "$PUSH_BEFORE" && ! "$PUSH_BEFORE" =~ ^0+$ ]] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+              since="$PUSH_BEFORE"
+            else
+              since="HEAD^1"
+            fi
+            echo "Comparing with $since"
+          fi
+          echo "since=$since" >> "$GITHUB_ENV"
+
+          if [[ -n "$since" ]]; then
+            changed=$(ct list-changed --target-branch "$TARGET_BRANCH" --since "$since" --chart-dirs "$CHART_DIRS")
+          else
+            echo "No previous tag: publishing every chart"
+            changed=$(IFS=,; for dir in $CHART_DIRS; do find "$dir" -mindepth 2 -maxdepth 2 -name Chart.yaml -exec dirname {} \;; done | sort)
           fi
 
           echo "$changed"
@@ -149,20 +160,24 @@ jobs:
       - name: Run chart-testing (lint)
         if: env.changed == 'true'
         env:
-          last_tag: ${{ env.last_tag }}
+          since: ${{ env.since }}
           changed_charts: ${{ env.changed_charts }}
         run: |
-          if [[ "${{ github.ref_type }}" == "tag" && -z "$last_tag" ]]; then
+          if [[ -z "$since" ]]; then
             ct lint --charts "$(echo "$changed_charts" | paste -sd, -)" --chart-dirs "$CHART_DIRS" --check-version-increment=false
-          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
-            ct lint --target-branch "$TARGET_BRANCH" --since "$last_tag" --chart-dirs "$CHART_DIRS" --check-version-increment=false
           else
-            ct lint --target-branch "$TARGET_BRANCH" --since HEAD^1 --chart-dirs "$CHART_DIRS" --check-version-increment=false
+            ct lint --target-branch "$TARGET_BRANCH" --since "$since" --chart-dirs "$CHART_DIRS" --check-version-increment=false
           fi
 
       - name: Install Cosign
         if: env.changed == 'true'
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Install ORAS
+        if: env.changed == 'true' && github.ref_type == 'branch'
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        with:
+          version: 1.4.0
 
       - name: Push charts
         if: env.changed == 'true'
@@ -179,6 +194,10 @@ jobs:
           helm registry login "$HELM_OCI_REGISTRY" --username "$HELM_USERNAME" --password "$HELM_PASSWORD"
 
           cosign login "$HELM_OCI_REGISTRY" --username "$HELM_USERNAME" --password "$HELM_PASSWORD"
+
+          if [[ "${{ github.ref_type }}" == "branch" ]]; then
+            oras login "$HELM_OCI_REGISTRY" --username "$HELM_USERNAME" --password-stdin <<<"$HELM_PASSWORD"
+          fi
 
           release_chart(){
             CHART="$1"
@@ -198,33 +217,11 @@ jobs:
             echo "Chart $name-$version pushed"
 
             # Keep a floating 0.0.0 tag pointed at the latest branch push, so a
-            # cluster tracking "develop" always resolves the newest build.
+            # cluster tracking "develop" always resolves the newest build. Tagging the
+            # digest moves the tag in one registry-neutral request.
             if [[ "${{ github.ref_type }}" == "branch" ]]; then
-              echo "Check if develop tag 0.0.0 exists and remove it"
-              # The first publish has no 0.0.0 tag, so this pull may fail. Capture the
-              # status and re-raise anything but "tag missing", otherwise an auth or
-              # TLS error would leave the floating tag stale.
-              pulled=$(helm pull "oci://$HELM_OCI_REGISTRY/$HELM_OCI_REPOSITORY/$name" --version 0.0.0 2>&1) \
-                && pull_status=0 || pull_status=$?
-
-              if [[ $pull_status -ne 0 ]] && [[ "${pulled,,}" != *"not found"* ]]; then
-                echo "Pulling the existing 0.0.0 tag failed for a reason other than it being absent:"
-                echo "$pulled"
-                exit 1
-              fi
-
-              if [[ $pull_status -eq 0 ]] && [[ "$pulled" == *"Digest:"* ]]; then
-                removeFrom=$(echo "$pulled" | awk 'FNR == 2 {print $2}')
-                echo "Tag 0.0.0 exists, remove it from $removeFrom"
-                # --fail so an HTTP error ends the step; a silent 4xx/5xx would leave the floating tag stale.
-                curl --user "$HELM_USERNAME:$HELM_PASSWORD" --request DELETE --fail --silent --show-error \
-                  "https://$HELM_OCI_REGISTRY/api/v2.0/projects/$HELM_OCI_REPOSITORY/repositories/$name/artifacts/$removeFrom/tags/0.0.0"
-              fi
-
-              echo "Create new develop tag 0.0.0"
-              curl --user "$HELM_USERNAME:$HELM_PASSWORD" --request POST --header "Content-Type: application/json" \
-                --fail --silent --show-error --data '{"name":"0.0.0"}' \
-                "https://$HELM_OCI_REGISTRY/api/v2.0/projects/$HELM_OCI_REPOSITORY/repositories/$name/artifacts/$digest/tags"
+              echo "Point develop tag 0.0.0 at $digest"
+              oras tag "$HELM_OCI_REGISTRY/$HELM_OCI_REPOSITORY/$name@$digest" 0.0.0
             fi
           }
 
