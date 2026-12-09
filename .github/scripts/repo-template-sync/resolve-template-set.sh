@@ -16,7 +16,7 @@ cfg="${2:?path to template-sets.yml required}"
 die() { echo "resolve-template-set: $*" >&2; exit 1; }
 
 command -v yq >/dev/null 2>&1 || { echo "resolve-template-set: yq not found on PATH" >&2; exit 2; }
-[ -f "$cfg" ] || die "no such config: $cfg"
+[[ -f "$cfg" ]] || die "no such config: $cfg"
 root="$(cd "$(dirname "$cfg")/.." && pwd)"
 
 yq -e '.sets | tag == "!!map"' "$cfg" >/dev/null 2>&1 || die "'sets' must be a map in $cfg"
@@ -34,6 +34,7 @@ while IFS= read -r set; do
   esac
   case "/$src/" in
     */../*|*/./*|*//*) die "set '$set': source must not contain '.', '..' or empty segments: '$src'" ;;
+    *) ;;
   esac
   src="${src%/}"
 
@@ -41,13 +42,13 @@ while IFS= read -r set; do
   IFS=/ read -ra parts <<< "$src"
   for part in "${parts[@]}"; do
     walk="$walk/$part"
-    [ ! -L "$walk" ] || die "set '$set': symlink in source path: $walk"
+    [[ ! -L "$walk" ]] || die "set '$set': symlink in source path: $walk"
   done
-  [ -d "$root/$src" ] || die "set '$set': source directory not found: $src"
+  [[ -d "$root/$src" ]] || die "set '$set': source directory not found: $src"
 
   REPO="$repo" yq -e '.sets."'"$set"'".repositories[] | select(. == strenv(REPO))' "$cfg" >/dev/null 2>&1 || continue
 
-  if [ -n "$(find "$root/$src" -type l -print -quit)" ]; then
+  if [[ -n "$(find "$root/$src" -type l -print -quit)" ]]; then
     die "set '$set': symlinks are not allowed in $src"
   fi
   while IFS= read -r file; do
@@ -55,9 +56,9 @@ while IFS= read -r set; do
   done < <(cd "$root/$src" && find . -type f | LC_ALL=C sort)
 done < <(yq -r '.sets | keys | .[]' "$cfg")
 
-[ "${#lines[@]}" -gt 0 ] || exit 3
+[[ "${#lines[@]}" -gt 0 ]] || exit 3
 
 dups="$(printf '%s\n' "${lines[@]}" | cut -f2 | LC_ALL=C sort | uniq -d)"
-[ -z "$dups" ] || die "target path provided more than once: $(echo "$dups" | tr '\n' ' ')"
+[[ -z "$dups" ]] || die "target path provided more than once: $(echo "$dups" | tr '\n' ' ')"
 
 printf '%s\n' "${lines[@]}"

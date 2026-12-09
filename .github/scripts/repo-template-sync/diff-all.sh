@@ -42,7 +42,7 @@ else
   for loc in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
     if [ -f "target/$loc" ]; then existing_co="$loc"; break; fi
   done
-  if [ -n "$existing_co" ] && ! grep -qF "$CODEOWNERS_SENTINEL" < <(head -n1 "target/$existing_co"); then
+  if [[ -n "$existing_co" ]] && ! grep -qF "$CODEOWNERS_SENTINEL" < <(head -n1 "target/$existing_co"); then
     co_state="SKIPPED (existing $existing_co not sync-managed)"
   elif [ ! -f target/.github/CODEOWNERS ]; then
     co_state="MISSING (would be created)"
@@ -63,13 +63,13 @@ bash source/.github/scripts/repo-template-sync/resolve-template-set.sh \
   "$REPO_NAME" source/config/template-sets.yml > "$set_tmp"
 set_rc=$?
 set -e
-if [ "$set_rc" -eq 0 ]; then
+if [[ "$set_rc" -eq 0 ]]; then
   while IFS=$'\t' read -r set_src set_dst; do
     if unsafe_destination "$PWD/target" "$set_dst"; then
       set_failed=1
       echo "| \`$set_dst\` | ERROR (symlink or directory; sync would refuse) |" >> "$set_rows"
       echo "::error::$REPO_NAME: $set_dst is a symlink, sits behind one, or is a directory"
-    elif [ ! -f "target/$set_dst" ]; then
+    elif [[ ! -f "target/$set_dst" ]]; then
       echo "| \`$set_dst\` | MISSING (would be created) |" >> "$set_rows"
     elif cmp -s "source/$set_src" "target/$set_dst"; then
       echo "| \`$set_dst\` | IDENTICAL |" >> "$set_rows"
@@ -77,7 +77,7 @@ if [ "$set_rc" -eq 0 ]; then
       echo "| \`$set_dst\` | DIFFERS (would be updated) |" >> "$set_rows"
     fi
   done < "$set_tmp"
-elif [ "$set_rc" -ne 3 ]; then
+elif [[ "$set_rc" -ne 3 ]]; then
   set_failed=1
   echo "| template set | ERROR (rc=$set_rc) |" >> "$set_rows"
   echo "::error::resolve-template-set.sh failed for $REPO_NAME (rc=$set_rc) — dry-run will fail"
@@ -108,6 +108,6 @@ rm -f "$set_tmp"
 rm -f "$set_rows"
 
 # A broken renderer must fail the dry-run, not just show an ERROR row in the table.
-if [ "$co_failed" -eq 1 ] || [ "$set_failed" -eq 1 ]; then
+if [[ "$co_failed" -eq 1 ]] || [[ "$set_failed" -eq 1 ]]; then
   exit 1
 fi

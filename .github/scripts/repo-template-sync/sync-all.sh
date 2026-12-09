@@ -91,7 +91,7 @@ if [ "$co_rc" -eq 0 ]; then
   for loc in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
     if [ -f "$loc" ]; then existing_co="$loc"; break; fi
   done
-  if [ -n "$existing_co" ] && ! grep -qF "$CODEOWNERS_SENTINEL" < <(head -n1 "$existing_co"); then
+  if [[ -n "$existing_co" ]] && ! grep -qF "$CODEOWNERS_SENTINEL" < <(head -n1 "$existing_co"); then
     echo "::warning::$REPO_NAME has an existing $existing_co not managed by sync — skipping CODEOWNERS"
     echo "- CODEOWNERS: skipped (existing $existing_co not sync-managed)" >> "$summary_file"
   else
@@ -123,7 +123,7 @@ bash ../source/.github/scripts/repo-template-sync/resolve-template-set.sh \
   "$REPO_NAME" ../source/config/template-sets.yml > "$set_tmp"
 set_rc=$?
 set -e
-if [ "$set_rc" -eq 0 ]; then
+if [[ "$set_rc" -eq 0 ]]; then
   while IFS=$'\t' read -r _ set_dst; do
     if unsafe_destination "$PWD" "$set_dst"; then
       echo "::error::$REPO_NAME: $set_dst is a symlink, sits behind one, or is a directory; nothing was synced"
@@ -144,7 +144,7 @@ if [ "$set_rc" -eq 0 ]; then
   else
     echo "- template sets: no change" >> "$summary_file"
   fi
-elif [ "$set_rc" -ne 3 ]; then
+elif [[ "$set_rc" -ne 3 ]]; then
   rm -f "$set_tmp"
   echo "::error::resolve-template-set.sh failed for $REPO_NAME (rc=$set_rc)"
   exit "$set_rc"

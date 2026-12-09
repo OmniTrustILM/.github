@@ -19,7 +19,7 @@ fail=0
 expect() {
   local name="$1" want="$2" rel="$3" got=safe
   if unsafe_destination "$root/repo" "$rel"; then got=unsafe; fi
-  if [ "$got" = "$want" ]; then echo "ok   $name"; else echo "FAIL $name: $got, expected $want"; fail=1; fi
+  if [[ "$got" = "$want" ]]; then echo "ok   $name"; else echo "FAIL $name: $got, expected $want"; fail=1; fi
 }
 
 expect "existing regular file is safe"        safe   .github/workflows/real.yml
@@ -29,5 +29,5 @@ expect "symlinked file is unsafe"             unsafe .github/workflows/link.yml
 expect "file behind a symlinked dir is unsafe" unsafe linked-dir/new.yml
 expect "directory destination is unsafe"      unsafe .github/workflows/asdir.yml
 
-if [ "$fail" -ne 0 ]; then echo "unsafe-destination tests FAILED"; exit 1; fi
+if [[ "$fail" -ne 0 ]]; then echo "unsafe-destination tests FAILED"; exit 1; fi
 echo "All unsafe-destination tests passed."

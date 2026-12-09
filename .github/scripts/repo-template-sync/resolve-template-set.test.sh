@@ -26,10 +26,10 @@ check() {
   set +e
   out="$(bash "$resolve" "$repo" "$cfg" 2>/dev/null)"; rc=$?
   set -e
-  if [ "$rc" -ne "$exp_rc" ]; then
+  if [[ "$rc" -ne "$exp_rc" ]]; then
     echo "FAIL $name: rc=$rc, expected $exp_rc"; fail=1; return
   fi
-  if [ "$out" != "$exp" ]; then
+  if [[ "$out" != "$exp" ]]; then
     echo "FAIL $name: got '$out', expected '$exp'"; fail=1; return
   fi
   echo "ok   $name"
@@ -133,7 +133,7 @@ sets:
 YAML
 
 set +e; bash "$resolve" listed-repo "$root/config/nope.yml" >/dev/null 2>&1; rc=$?; set -e
-if [ "$rc" -eq 1 ]; then echo "ok   missing config exits 1"; else echo "FAIL missing config: rc=$rc, expected 1"; fail=1; fi
+if [[ "$rc" -eq 1 ]]; then echo "ok   missing config exits 1"; else echo "FAIL missing config: rc=$rc, expected 1"; fail=1; fi
 
 # The shipped config parses, keeps its sources under templates/ and has no
 # colliding targets: list a probe repository in every set and resolve it.
@@ -144,7 +144,7 @@ cp -R "$here/../../../templates" "$probe/templates"
 yq '.sets[].repositories = ["probe-repo"]' "$shipped" > "$probe/config/template-sets.yml"
 set +e; out="$(bash "$resolve" probe-repo "$probe/config/template-sets.yml" 2>&1)"; rc=$?; set -e
 rm -rf "$probe"
-if [ "$rc" -eq 0 ] && [ -n "$out" ]; then echo "ok   shipped config validates"; else echo "FAIL shipped config: rc=$rc out='$out'"; fail=1; fi
+if [[ "$rc" -eq 0 ]] && [[ -n "$out" ]]; then echo "ok   shipped config validates"; else echo "FAIL shipped config: rc=$rc out='$out'"; fail=1; fi
 
-if [ "$fail" -ne 0 ]; then echo "resolve-template-set tests FAILED"; exit 1; fi
+if [[ "$fail" -ne 0 ]]; then echo "resolve-template-set tests FAILED"; exit 1; fi
 echo "All resolve-template-set tests passed."

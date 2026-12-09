@@ -4,12 +4,13 @@
 # parent below the checkout is a symlink, so a copy would leave the checkout
 # or replace something other than a file.
 unsafe_destination() {
-  local current="$1" component
+  local root="$1" rel="$2"
+  local current="$root" component
   local -a parts
-  IFS=/ read -r -a parts <<< "$2"
+  IFS=/ read -r -a parts <<< "$rel"
   for component in "${parts[@]}"; do
     current="$current/$component"
-    [ -L "$current" ] && return 0
+    [[ -L "$current" ]] && return 0
   done
-  [ -d "$1/$2" ]
+  [[ -d "$root/$rel" ]]
 }

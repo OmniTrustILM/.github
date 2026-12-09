@@ -9,10 +9,11 @@ command -v jq >/dev/null 2>&1 || { echo "jq required for these tests" >&2; exit 
 fail=0
 # expect <name> <haystack> <needle>
 expect() {
-  if grep -qF -- "$3" <<<"$2"; then
-    echo "ok   $1"
+  local name="$1" haystack="$2" needle="$3"
+  if grep -qF -- "$needle" <<<"$haystack"; then
+    echo "ok   $name"
   else
-    echo "FAIL $1: expected to find '$3' in:"; printf '%s\n' "$2"; fail=1
+    echo "FAIL $name: expected to find '$needle' in:"; printf '%s\n' "$haystack"; fail=1
   fi
 }
 
@@ -25,7 +26,7 @@ none='{"rulesVersion":"1.0.0","findings":[],"errors":0,"warnings":0}'
 
 md="$(printf '%s' "$two" | bash "$summarize")"
 rows="$(printf '%s\n' "$md" | grep -c '^| \(error\|warning\) |')"
-if [ "$rows" -eq 3 ]; then echo "ok   table has three rows"; else echo "FAIL table rows: $rows, expected 3"; fail=1; fi
+if [[ "$rows" -eq 3 ]]; then echo "ok   table has three rows"; else echo "FAIL table rows: $rows, expected 3"; fail=1; fi
 expect "counts line" "$md" "2 errors, 1 warning"
 expect "rules version" "$md" "1.0.0"
 expect "pipe escaped as \\|" "$md" '70000 bytes \| too big'
@@ -40,8 +41,8 @@ expect "warning annotation on file" "$ann" "::warning file=README.md,title=DESC-
 expect "newline escaped" "$ann" "line one%0Aline two"
 expect "percent escaped" "$ann" "100%25"
 expect "property separators escaped" "$ann" "file=a%3Ab%2Cc.md,title=X-1::"
-if [ "$(printf '%s\n' "$ann" | wc -l | tr -d ' ')" -eq 3 ]; then echo "ok   one line per finding"; else echo "FAIL annotation line count"; fail=1; fi
-if [ -z "$(printf '%s' "$none" | bash "$summarize" annotations)" ]; then echo "ok   no annotations when clean"; else echo "FAIL annotations for clean run"; fail=1; fi
+if [[ "$(printf '%s\n' "$ann" | wc -l | tr -d ' ')" -eq 3 ]]; then echo "ok   one line per finding"; else echo "FAIL annotation line count"; fail=1; fi
+if [[ -z "$(printf '%s' "$none" | bash "$summarize" annotations)" ]]; then echo "ok   no annotations when clean"; else echo "FAIL annotations for clean run"; fail=1; fi
 
 odd='{"rulesVersion":"1.0.0","findings":[
  {"rule":"A-1","severity":"error","path":null,"message":"no path"},
@@ -57,9 +58,9 @@ expect "unknown severity counted as warning" "$oddmd" "1 error, 1 warning"
 for bad in "" "{}" "not json" '{"findings":null}'; do
   for m in markdown annotations; do
     set +e; printf '%s' "$bad" | bash "$summarize" "$m" >/dev/null 2>&1; rc=$?; set -e
-    if [ "$rc" -eq 1 ]; then echo "ok   unusable report '$bad' fails ($m)"; else echo "FAIL unusable report '$bad' ($m): rc=$rc"; fail=1; fi
+    if [[ "$rc" -eq 1 ]]; then echo "ok   unusable report '$bad' fails ($m)"; else echo "FAIL unusable report '$bad' ($m): rc=$rc"; fail=1; fi
   done
 done
 
-if [ "$fail" -ne 0 ]; then echo "summarize tests FAILED"; exit 1; fi
+if [[ "$fail" -ne 0 ]]; then echo "summarize tests FAILED"; exit 1; fi
 echo "All summarize tests passed."
