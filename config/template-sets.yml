@@ -5,7 +5,7 @@
 # source        directory under templates/; its files are copied to the target
 #               repository with the same relative paths (sync never deletes)
 # repositories  names of the repositories that receive the set; a repository
-#               that is listed in no set is left untouched
+#               listed in no set gets no set files, only the standard tasks
 sets:
   connector:
     source: templates/sets/connector

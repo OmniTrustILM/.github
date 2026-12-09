@@ -28,6 +28,8 @@ expect "missing parents are safe"             safe   deep/er/new.yml
 expect "symlinked file is unsafe"             unsafe .github/workflows/link.yml
 expect "file behind a symlinked dir is unsafe" unsafe linked-dir/new.yml
 expect "directory destination is unsafe"      unsafe .github/workflows/asdir.yml
+expect "file under a regular file is unsafe"   unsafe .github/workflows/real.yml/sample.yml
+expect "file deep under a regular file is unsafe" unsafe .github/workflows/real.yml/a/b.yml
 
 if [[ "$fail" -ne 0 ]]; then echo "unsafe-destination tests FAILED"; exit 1; fi
 echo "All unsafe-destination tests passed."

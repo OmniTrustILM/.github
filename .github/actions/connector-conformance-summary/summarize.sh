@@ -15,9 +15,11 @@ fi
 case "$mode" in
   markdown)
     printf '%s' "$report" | jq -r '
-      def cell: gsub("\\|"; "\\|") | gsub("\r?\n"; " ");
+      def cell:
+        (. // "") | tostring | gsub("[\r\n]+"; " ") | gsub("`"; "") | gsub("\\|"; "\\|")
+        | if . == "" then . else "`\(.)`" end;
       def plural(n; word): "\(n) \(word)" + (if n == 1 then "" else "s" end);
-      "### Connector conformance (rules \(.rulesVersion))",
+      "### Connector conformance (rules \(.rulesVersion | cell))",
       "",
       (if (.findings | length) == 0 then "No findings."
        else
@@ -25,7 +27,7 @@ case "$mode" in
          "",
          "| Severity | Rule | Path | Message |",
          "|---|---|---|---|",
-         (.findings[] | "| \(.severity // "") | \(.rule // "") | `\((.path // "") | cell)` | \((.message // "") | cell) |")
+         (.findings[] | "| \(.severity | cell) | \(.rule | cell) | \(.path | cell) | \(.message | cell) |")
        end)'
     ;;
   annotations)

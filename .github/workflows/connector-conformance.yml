@@ -28,7 +28,7 @@ on:
         type: string
         default: report
       connector-url:
-        description: "Base URL of a running connector; when set, passed as --url"
+        description: "Base URL of a running connector, without credentials (it appears in the job log); when set, passed as --url"
         required: false
         type: string
         default: ""

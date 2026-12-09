@@ -25,7 +25,7 @@ two='{"rulesVersion":"1.0.0","findings":[
 none='{"rulesVersion":"1.0.0","findings":[],"errors":0,"warnings":0}'
 
 md="$(printf '%s' "$two" | bash "$summarize")"
-rows="$(printf '%s\n' "$md" | grep -c '^| \(error\|warning\) |')"
+rows="$(printf '%s\n' "$md" | grep -c '^| `\(error\|warning\)` |')"
 if [[ "$rows" -eq 3 ]]; then echo "ok   table has three rows"; else echo "FAIL table rows: $rows, expected 3"; fail=1; fi
 expect "counts line" "$md" "2 errors, 1 warning"
 expect "rules version" "$md" "1.0.0"
@@ -54,7 +54,11 @@ oddmd="$(printf '%s' "$odd" | bash "$summarize")"
 expect "markdown survives null path" "$oddmd" "no path"
 expect "unknown severity counted as warning" "$oddmd" "1 error, 1 warning"
 
-# A report without a findings array must fail loudly, not pass silently.
+link='{"rulesVersion":"1.0.0","findings":[
+ {"rule":"L-1","severity":"error","path":"README.md","message":"see [docs](https://evil.example) and `code` here"}]}'
+linkmd="$(printf '%s' "$link" | bash "$summarize")"
+expect "message rendered as one code span" "$linkmd" '| `see [docs](https://evil.example) and code here` |'
+
 for bad in "" "{}" "not json" '{"findings":null}'; do
   for m in markdown annotations; do
     set +e; printf '%s' "$bad" | bash "$summarize" "$m" >/dev/null 2>&1; rc=$?; set -e

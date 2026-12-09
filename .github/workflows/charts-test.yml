@@ -36,7 +36,7 @@ on:
         type: boolean
         default: false
       image:
-        description: "Image to build from the repository Dockerfile and load into kind before the install; empty skips the build"
+        description: "Image to build from the repository Dockerfile and load into kind before the install; the chart's ci/ values must select it with imagePullPolicy IfNotPresent or Never. Empty skips the build"
         required: false
         type: string
         default: ''
@@ -111,7 +111,6 @@ jobs:
           changed_charts: ${{ env.changed_charts }}
         run: |
           for CHART in $changed_charts; do
-            echo "Checking chart $CHART for development version"
             version=$(yq ".version" < "${CHART}/Chart.yaml")
             if [[ $version != *-develop ]]; then
               echo "Chart $CHART has version '$version' but should be a development version (*-develop)"
@@ -125,10 +124,13 @@ jobs:
           changed_charts: ${{ env.changed_charts }}
         run: |
           for CHART in $changed_charts; do
-            echo "Checking chart $CHART for release-ready version"
             version=$(yq ".version" < "${CHART}/Chart.yaml")
             if [[ $version == *-develop ]]; then
               echo "Chart $CHART has development version '$version' in a release branch"
+              exit 1
+            fi
+            if [[ $version == 0.0.0 ]]; then
+              echo "Chart $CHART has version 0.0.0, which is reserved for the develop tag"
               exit 1
             fi
           done
@@ -142,7 +144,12 @@ jobs:
         env:
           changed_charts: ${{ env.changed_charts }}
         run: |
-          helm plugin install https://github.com/helm-unittest/helm-unittest.git --version v1.2.1 --verify=false
+          # Helm 4 verifies plugin signatures by default; Helm 3 has no --verify flag.
+          verify=()
+          if [[ "$(helm version --short)" =~ ^v([0-9]+) ]] && (( BASH_REMATCH[1] >= 4 )); then
+            verify=(--verify=false)
+          fi
+          helm plugin install https://github.com/helm-unittest/helm-unittest.git --version v1.2.1 "${verify[@]}"
           for CHART in $changed_charts; do
             if [[ -d "${CHART}/tests" ]]; then
               helm unittest "${CHART}"
@@ -157,8 +164,9 @@ jobs:
         if: inputs.install && env.changed == 'true'
         run: kubectl create namespace chart-testing
 
-      # Build the image under test and load it straight into the kind node, so
-      # the install runs against this build rather than a published tag.
+      # Build the image under test and load it straight into the kind node. The
+      # install uses it only when the chart's ci/ values select this image
+      # reference and an imagePullPolicy of IfNotPresent or Never.
       - name: Build the image and load it into kind
         if: inputs.install && inputs.image != '' && env.changed == 'true'
         env:

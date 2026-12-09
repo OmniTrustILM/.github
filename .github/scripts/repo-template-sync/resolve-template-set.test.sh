@@ -135,16 +135,44 @@ YAML
 set +e; bash "$resolve" listed-repo "$root/config/nope.yml" >/dev/null 2>&1; rc=$?; set -e
 if [[ "$rc" -eq 1 ]]; then echo "ok   missing config exits 1"; else echo "FAIL missing config: rc=$rc, expected 1"; fail=1; fi
 
-# The shipped config parses, keeps its sources under templates/ and has no
-# colliding targets: list a probe repository in every set and resolve it.
+# A set may not write a file another sync task owns.
+for owned in .github/CODEOWNERS .github/release.yml .github/workflows/issue-automation.yml CODEOWNERS; do
+  mkdir -p "$root/templates/sets/reserved/$(dirname "$owned")"
+  echo x > "$root/templates/sets/reserved/$owned"
+  refused "set writing $owned exits 1" <<'YAML'
+sets:
+  s: {source: templates/sets/reserved, repositories: [listed-repo]}
+YAML
+  rm -rf "$root/templates/sets/reserved"
+done
+
+# A set that cannot be listed fails with its own code, never as "not enrolled".
+mkdir -p "$root/templates/sets/unreadable/locked"
+echo x > "$root/templates/sets/unreadable/locked/file.txt"
+chmod 000 "$root/templates/sets/unreadable/locked"
+cat > "$cfg" <<'YAML'
+sets:
+  s: {source: templates/sets/unreadable, repositories: [listed-repo]}
+YAML
+check "unlistable set exits 4" 4 "" listed-repo
+chmod 755 "$root/templates/sets/unreadable/locked"
+
 shipped="$here/../../../config/template-sets.yml"
+shipped_root="$(cd "$here/../../.." && pwd)"
+
+# The shipped config validates as it is: every set, listed or not, is checked.
+set +e; out="$(bash "$resolve" probe-repo "$shipped" 2>&1)"; rc=$?; set -e
+if [[ "$rc" -eq 0 || "$rc" -eq 3 ]]; then echo "ok   shipped config validates"; else echo "FAIL shipped config: rc=$rc out='$out'"; fail=1; fi
+
+# The shipped set sources have no colliding or reserved targets: enroll a probe
+# repository in every set of a copy and resolve it.
 probe="$(mktemp -d)"
 mkdir "$probe/config"
-cp -R "$here/../../../templates" "$probe/templates"
+cp -R "$shipped_root/templates" "$probe/templates"
 yq '.sets[].repositories = ["probe-repo"]' "$shipped" > "$probe/config/template-sets.yml"
 set +e; out="$(bash "$resolve" probe-repo "$probe/config/template-sets.yml" 2>&1)"; rc=$?; set -e
 rm -rf "$probe"
-if [[ "$rc" -eq 0 ]] && [[ -n "$out" ]]; then echo "ok   shipped config validates"; else echo "FAIL shipped config: rc=$rc out='$out'"; fail=1; fi
+if [[ "$rc" -eq 0 ]] && [[ -n "$out" ]]; then echo "ok   shipped set sources resolve"; else echo "FAIL shipped set sources: rc=$rc out='$out'"; fail=1; fi
 
 if [[ "$fail" -ne 0 ]]; then echo "resolve-template-set tests FAILED"; exit 1; fi
 echo "All resolve-template-set tests passed."

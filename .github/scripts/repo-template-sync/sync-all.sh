@@ -126,7 +126,7 @@ set -e
 if [[ "$set_rc" -eq 0 ]]; then
   while IFS=$'\t' read -r _ set_dst; do
     if unsafe_destination "$PWD" "$set_dst"; then
-      echo "::error::$REPO_NAME: $set_dst is a symlink, sits behind one, or is a directory; nothing was synced"
+      echo "::error::$REPO_NAME: $set_dst is a symlink, sits behind a symlink or a file, or is a directory; nothing was synced"
       exit 1
     fi
   done < "$set_tmp"

@@ -10,7 +10,7 @@ name: Repo Template Sync
 #   Task 4: template sets          ← templates/sets/<set>/, copied with the same
 #             relative paths to the repos listed in config/template-sets.yml.
 #             Files are only added or updated, never deleted; a repo in no set
-#             is untouched.
+#             gets no set files (tasks 1-3 still apply).
 #
 # One PR per repo, up to 4 commits (one per task, skipped if no diff).
 # If all tasks are no-op for a repo, no PR is opened.

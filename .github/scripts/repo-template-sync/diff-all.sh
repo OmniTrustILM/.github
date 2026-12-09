@@ -67,8 +67,8 @@ if [[ "$set_rc" -eq 0 ]]; then
   while IFS=$'\t' read -r set_src set_dst; do
     if unsafe_destination "$PWD/target" "$set_dst"; then
       set_failed=1
-      echo "| \`$set_dst\` | ERROR (symlink or directory; sync would refuse) |" >> "$set_rows"
-      echo "::error::$REPO_NAME: $set_dst is a symlink, sits behind one, or is a directory"
+      echo "| \`$set_dst\` | ERROR (symlink, under a file, or directory; sync would refuse) |" >> "$set_rows"
+      echo "::error::$REPO_NAME: $set_dst is a symlink, sits behind a symlink or a file, or is a directory"
     elif [[ ! -f "target/$set_dst" ]]; then
       echo "| \`$set_dst\` | MISSING (would be created) |" >> "$set_rows"
     elif cmp -s "source/$set_src" "target/$set_dst"; then

@@ -14,7 +14,7 @@ on:
         type: string
         default: deploy/charts
       target-branch:
-        description: "Branch the changed charts are compared against"
+        description: "No longer used: changed charts are found from the commit before the push, or the previous tag; kept so existing callers still work"
         required: false
         type: string
         default: main
@@ -56,7 +56,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CHART_DIRS: ${{ inputs.chart-dirs }}
-      TARGET_BRANCH: ${{ inputs.target-branch }}
 
     steps:
       - name: Checkout
@@ -93,8 +92,9 @@ jobs:
           else
             echo "Detected branch push"
             # Compare with the commit before the push, so every commit of a multi-commit
-            # push counts; fall back to the parent when that commit is unknown, and to
-            # publishing every chart when a root commit has no parent.
+            # push counts and a force push compares exactly the trees it replaced; fall
+            # back to the parent when that commit is unknown, and to publishing every
+            # chart when a root commit has no parent.
             if [[ -n "$PUSH_BEFORE" && ! "$PUSH_BEFORE" =~ ^0+$ ]] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
               since="$PUSH_BEFORE"
             else
@@ -102,14 +102,33 @@ jobs:
             fi
             echo "Comparing with $since"
           fi
-          echo "since=$since" >> "$GITHUB_ENV"
 
+          IFS=, read -ra dirs <<< "$CHART_DIRS"
+          charts=""
           if [[ -n "$since" ]]; then
-            changed=$(ct list-changed --target-branch "$TARGET_BRANCH" --since "$since" --chart-dirs "$CHART_DIRS")
+            # A changed path counts for the chart directory under a chart dir that
+            # still holds a Chart.yaml, so a removed chart is not published.
+            paths=$(git diff --name-only "$since" "$GITHUB_SHA" -- "${dirs[@]}")
+            while IFS= read -r path; do
+              for dir in "${dirs[@]}"; do
+                dir="${dir#./}"; dir="${dir%/}"
+                rest="${path#"$dir"/}"
+                if [[ "$rest" != "$path" && "$rest" == */* && -f "$dir/${rest%%/*}/Chart.yaml" ]]; then
+                  charts+="$dir/${rest%%/*}"$'\n'
+                fi
+              done
+            done <<< "$paths"
           else
             echo "No previous tag: publishing every chart"
-            changed=$(IFS=,; for dir in $CHART_DIRS; do find "$dir" -mindepth 2 -maxdepth 2 -name Chart.yaml -exec dirname {} \;; done | sort)
+            for dir in "${dirs[@]}"; do
+              if ! found=$(find "$dir" -mindepth 2 -maxdepth 2 -name Chart.yaml -exec dirname {} \;); then
+                echo "::error::Cannot list the charts in $dir"
+                exit 1
+              fi
+              charts+="$found"$'\n'
+            done
           fi
+          changed=$(sed '/^$/d' <<< "$charts" | LC_ALL=C sort -u)
 
           echo "$changed"
 
@@ -136,7 +155,6 @@ jobs:
           changed_charts: ${{ env.changed_charts }}
         run: |
           for CHART in $changed_charts; do
-            echo "Checking chart $CHART for development version"
             version=$(yq ".version" < "${CHART}/Chart.yaml")
             if [[ $version != *-develop ]]; then
               echo "Chart $CHART has version '$version' but should be a development version (*-develop)"
@@ -150,10 +168,13 @@ jobs:
           changed_charts: ${{ env.changed_charts }}
         run: |
           for CHART in $changed_charts; do
-            echo "Checking chart $CHART for release-ready version"
             version=$(yq ".version" < "${CHART}/Chart.yaml")
             if [[ $version == *-develop ]]; then
               echo "Chart $CHART has development version '$version' in a release branch"
+              exit 1
+            fi
+            if [[ $version == 0.0.0 ]]; then
+              echo "Chart $CHART has version 0.0.0, which is reserved for the develop tag"
               exit 1
             fi
           done
@@ -161,14 +182,8 @@ jobs:
       - name: Run chart-testing (lint)
         if: env.changed == 'true'
         env:
-          since: ${{ env.since }}
           changed_charts: ${{ env.changed_charts }}
-        run: |
-          if [[ -z "$since" ]]; then
-            ct lint --charts "$(echo "$changed_charts" | paste -sd, -)" --chart-dirs "$CHART_DIRS" --check-version-increment=false
-          else
-            ct lint --target-branch "$TARGET_BRANCH" --since "$since" --chart-dirs "$CHART_DIRS" --check-version-increment=false
-          fi
+        run: ct lint --charts "$(paste -sd, - <<< "$changed_charts")" --chart-dirs "$CHART_DIRS" --check-version-increment=false
 
       - name: Install Cosign
         if: env.changed == 'true'
@@ -192,9 +207,9 @@ jobs:
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
         run: |
           echo "Logging in to $HELM_OCI_REGISTRY"
-          helm registry login "$HELM_OCI_REGISTRY" --username "$HELM_USERNAME" --password "$HELM_PASSWORD"
+          helm registry login "$HELM_OCI_REGISTRY" --username "$HELM_USERNAME" --password-stdin <<<"$HELM_PASSWORD"
 
-          cosign login "$HELM_OCI_REGISTRY" --username "$HELM_USERNAME" --password "$HELM_PASSWORD"
+          cosign login "$HELM_OCI_REGISTRY" --username "$HELM_USERNAME" --password-stdin <<<"$HELM_PASSWORD"
 
           if [[ "${{ github.ref_type }}" == "branch" ]]; then
             oras login "$HELM_OCI_REGISTRY" --username "$HELM_USERNAME" --password-stdin <<<"$HELM_PASSWORD"
