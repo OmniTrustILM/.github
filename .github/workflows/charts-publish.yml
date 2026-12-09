@@ -108,7 +108,7 @@ jobs:
           if [[ -n "$since" ]]; then
             # A changed path counts for the chart directory under a chart dir that
             # still holds a Chart.yaml, so a removed chart is not published.
-            paths=$(git diff --name-only "$since" "$GITHUB_SHA" -- "${dirs[@]}")
+            paths=$(git diff --no-renames --name-only "$since" "$GITHUB_SHA" -- "${dirs[@]}")
             while IFS= read -r path; do
               for dir in "${dirs[@]}"; do
                 dir="${dir#./}"; dir="${dir%/}"
