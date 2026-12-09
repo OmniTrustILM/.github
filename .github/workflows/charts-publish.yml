@@ -208,9 +208,14 @@ jobs:
             echo "Releasing chart $CHART with version $version"
 
             helm package "$CHART"
-            pushed=$(helm push "$name-$version.tgz" "oci://$HELM_OCI_REGISTRY/$HELM_OCI_REPOSITORY")
-
-            digest=$(echo "$pushed" | awk 'FNR == 2 {print $2}')
+            # Helm prints the digest on stdout or stderr depending on its version.
+            pushed=$(helm push "$name-$version.tgz" "oci://$HELM_OCI_REGISTRY/$HELM_OCI_REPOSITORY" 2>&1)
+            echo "$pushed"
+            digest=$(awk '/^Digest:/ {print $2; exit}' <<<"$pushed")
+            if [[ -z "$digest" ]]; then
+              echo "helm push reported no digest for $name-$version"
+              exit 1
+            fi
 
             cosign sign --yes --key env://COSIGN_PRIVATE_KEY "$HELM_OCI_REGISTRY/$HELM_OCI_REPOSITORY/$name@$digest"
 
@@ -218,15 +223,16 @@ jobs:
 
             # Keep a floating 0.0.0 tag pointed at the latest branch push, so a
             # cluster tracking "develop" always resolves the newest build. Tagging the
-            # digest moves the tag in one registry-neutral request; a run whose commit
-            # is no longer the branch head leaves the tag to the newer run.
+            # digest moves the tag in one registry-neutral request. When a later commit
+            # on the branch changed this chart again, its own run moves the tag instead,
+            # so an older build never replaces a newer one.
             if [[ "${{ github.ref_type }}" == "branch" ]]; then
-              branch_head=$(git ls-remote origin "refs/heads/${GITHUB_REF_NAME}" | cut -f1)
-              if [[ "$branch_head" == "$GITHUB_SHA" ]]; then
+              git fetch --quiet origin "refs/heads/${GITHUB_REF_NAME}"
+              if git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- "$CHART"; then
                 echo "Point develop tag 0.0.0 at $digest"
                 oras tag "$HELM_OCI_REGISTRY/$HELM_OCI_REPOSITORY/$name@$digest" 0.0.0
               else
-                echo "Branch moved on to $branch_head: leaving develop tag 0.0.0 to the newer run"
+                echo "A later commit changed $CHART: leaving develop tag 0.0.0 to its run"
               fi
             fi
           }
