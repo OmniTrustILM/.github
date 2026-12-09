@@ -31,7 +31,7 @@ if [ "$TARGET_INPUT" = "all" ]; then
 else
   candidates=$(printf '%s\n' "$TARGET_INPUT" | tr ',' '\n' | sed 's/^ *//;s/ *$//' | grep -v '^$' || :)
   for r in $candidates; do
-    if ! printf '%s\n' "$all_repos" | grep -qx "$r"; then
+    if ! grep -qx -- "$r" <<<"$all_repos"; then
       echo "::error::Repo '$r' not found in OmniTrustILM (or is archived)"
       exit 1
     fi

@@ -91,7 +91,7 @@ if [ "$co_rc" -eq 0 ]; then
   for loc in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
     if [ -f "$loc" ]; then existing_co="$loc"; break; fi
   done
-  if [ -n "$existing_co" ] && ! head -n1 "$existing_co" | grep -qF "$CODEOWNERS_SENTINEL"; then
+  if [ -n "$existing_co" ] && ! grep -qF "$CODEOWNERS_SENTINEL" < <(head -n1 "$existing_co"); then
     echo "::warning::$REPO_NAME has an existing $existing_co not managed by sync — skipping CODEOWNERS"
     echo "- CODEOWNERS: skipped (existing $existing_co not sync-managed)" >> "$summary_file"
   else

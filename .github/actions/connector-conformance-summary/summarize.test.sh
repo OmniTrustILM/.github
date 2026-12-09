@@ -9,7 +9,7 @@ command -v jq >/dev/null 2>&1 || { echo "jq required for these tests" >&2; exit 
 fail=0
 # expect <name> <haystack> <needle>
 expect() {
-  if printf '%s\n' "$2" | grep -qF -- "$3"; then
+  if grep -qF -- "$3" <<<"$2"; then
     echo "ok   $1"
   else
     echo "FAIL $1: expected to find '$3' in:"; printf '%s\n' "$2"; fail=1

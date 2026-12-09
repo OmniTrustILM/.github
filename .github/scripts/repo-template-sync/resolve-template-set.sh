@@ -47,7 +47,7 @@ while IFS= read -r set; do
 
   REPO="$repo" yq -e '.sets."'"$set"'".repositories[] | select(. == strenv(REPO))' "$cfg" >/dev/null 2>&1 || continue
 
-  if find "$root/$src" -type l | grep -q .; then
+  if [ -n "$(find "$root/$src" -type l -print -quit)" ]; then
     die "set '$set': symlinks are not allowed in $src"
   fi
   while IFS= read -r file; do

@@ -42,7 +42,7 @@ else
   for loc in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
     if [ -f "target/$loc" ]; then existing_co="$loc"; break; fi
   done
-  if [ -n "$existing_co" ] && ! head -n1 "target/$existing_co" | grep -qF "$CODEOWNERS_SENTINEL"; then
+  if [ -n "$existing_co" ] && ! grep -qF "$CODEOWNERS_SENTINEL" < <(head -n1 "target/$existing_co"); then
     co_state="SKIPPED (existing $existing_co not sync-managed)"
   elif [ ! -f target/.github/CODEOWNERS ]; then
     co_state="MISSING (would be created)"
