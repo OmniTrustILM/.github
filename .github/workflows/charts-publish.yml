@@ -93,11 +93,12 @@ jobs:
           else
             echo "Detected branch push"
             # Compare with the commit before the push, so every commit of a multi-commit
-            # push counts; fall back to the parent when that commit is unknown.
+            # push counts; fall back to the parent when that commit is unknown, and to
+            # publishing every chart when a root commit has no parent.
             if [[ -n "$PUSH_BEFORE" && ! "$PUSH_BEFORE" =~ ^0+$ ]] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
               since="$PUSH_BEFORE"
             else
-              since="HEAD^1"
+              since=$(git rev-parse --verify --quiet "HEAD^1" || true)
             fi
             echo "Comparing with $since"
           fi
