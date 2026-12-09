@@ -1,0 +1,93 @@
+name: Connector conformance (reusable)
+
+# Reusable workflow that holds a connector repository to a version of the
+# connector standard. It runs the connector-check image on the checked-out
+# repository, writes the findings to the job summary and annotates the files.
+# In report mode the job never fails on findings; enforce mode fails on errors.
+# A tool or usage error (exit code 2 or anything unexpected) always fails the job.
+
+on:
+  workflow_call:
+    inputs:
+      rules-version:
+        description: "Rules version the repository is held to"
+        required: true
+        type: string
+      check-image:
+        description: "connector-check image repository"
+        required: false
+        type: string
+        default: hub.omnitrustregistry.com/ilm/connector-check
+      check-version:
+        description: "connector-check image tag, pinned by the caller"
+        required: true
+        type: string
+      mode:
+        description: "report never fails on findings; enforce fails when there is an error finding"
+        required: false
+        type: string
+        default: report
+      connector-url:
+        description: "Base URL of a running connector; when set, passed as --url"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    name: Connector conformance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run connector-check
+        id: check
+        env:
+          IMAGE: ${{ inputs.check-image }}
+          VERSION: ${{ inputs.check-version }}
+          RULES: ${{ inputs.rules-version }}
+          MODE: ${{ inputs.mode }}
+          URL: ${{ inputs.connector-url }}
+        run: |
+          case "$MODE" in
+            report | enforce) ;;
+            *) echo "::error::mode must be report or enforce, got '$MODE'"; exit 1 ;;
+          esac
+
+          args=(check --rules "$RULES" --format json)
+          if [ -n "$URL" ]; then
+            args+=(--url "$URL")
+          fi
+
+          set +e
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" "$IMAGE:$VERSION" "${args[@]}" /repo > "$RUNNER_TEMP/findings.json"
+          rc=$?
+          set -e
+          echo "connector-check exited with $rc"
+          echo "exit-code=$rc" >> "$GITHUB_OUTPUT"
+
+      - name: Report findings
+        if: steps.check.outputs.exit-code == '0' || steps.check.outputs.exit-code == '1'
+        uses: OmniTrustILM/.github/.github/actions/connector-conformance-summary@main
+        with:
+          report: ${{ runner.temp }}/findings.json
+
+      - name: Fail on tool error
+        if: steps.check.outputs.exit-code != '0' && steps.check.outputs.exit-code != '1'
+        env:
+          EXIT_CODE: ${{ steps.check.outputs.exit-code }}
+        run: |
+          echo "::error::connector-check failed with exit code $EXIT_CODE"
+          exit 1
+
+      - name: Apply mode
+        if: steps.check.outputs.exit-code == '1' && inputs.mode == 'enforce'
+        run: |
+          echo "::error::connector-check found errors and mode is enforce"
+          exit 1

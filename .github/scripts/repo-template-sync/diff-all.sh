@@ -11,6 +11,8 @@ set -euo pipefail
 
 # shellcheck source=/dev/null
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/codeowners-sentinel.sh"
+# shellcheck source=/dev/null
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/unsafe-destination.sh"
 
 FILES=(
   "templates/release.yml:.github/release.yml"
@@ -52,6 +54,36 @@ else
 fi
 rm -f "$co_tmp"
 
+# Template-set files for a listed repo. A repo in no set contributes no rows.
+set_rows=$(mktemp)
+set_tmp=$(mktemp)
+set_failed=0
+set +e
+bash source/.github/scripts/repo-template-sync/resolve-template-set.sh \
+  "$REPO_NAME" source/config/template-sets.yml > "$set_tmp"
+set_rc=$?
+set -e
+if [ "$set_rc" -eq 0 ]; then
+  while IFS=$'\t' read -r set_src set_dst; do
+    if unsafe_destination "$PWD/target" "$set_dst"; then
+      set_failed=1
+      echo "| \`$set_dst\` | ERROR (symlink or directory; sync would refuse) |" >> "$set_rows"
+      echo "::error::$REPO_NAME: $set_dst is a symlink, sits behind one, or is a directory"
+    elif [ ! -f "target/$set_dst" ]; then
+      echo "| \`$set_dst\` | MISSING (would be created) |" >> "$set_rows"
+    elif cmp -s "source/$set_src" "target/$set_dst"; then
+      echo "| \`$set_dst\` | IDENTICAL |" >> "$set_rows"
+    else
+      echo "| \`$set_dst\` | DIFFERS (would be updated) |" >> "$set_rows"
+    fi
+  done < "$set_tmp"
+elif [ "$set_rc" -ne 3 ]; then
+  set_failed=1
+  echo "| template set | ERROR (rc=$set_rc) |" >> "$set_rows"
+  echo "::error::resolve-template-set.sh failed for $REPO_NAME (rc=$set_rc) — dry-run will fail"
+fi
+rm -f "$set_tmp"
+
 {
   echo "### $REPO_NAME"
   echo ""
@@ -71,9 +103,11 @@ rm -f "$co_tmp"
     fi
   done
   echo "| \`.github/CODEOWNERS\` | $co_state |"
+  cat "$set_rows"
 } >> "$GITHUB_STEP_SUMMARY"
+rm -f "$set_rows"
 
 # A broken renderer must fail the dry-run, not just show an ERROR row in the table.
-if [ "$co_failed" -eq 1 ]; then
+if [ "$co_failed" -eq 1 ] || [ "$set_failed" -eq 1 ]; then
   exit 1
 fi

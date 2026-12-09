@@ -22,6 +22,7 @@
 core:
   - auth
   - cert-manager-issuer
+  - connector-standard
   - core
   - dependencies
   - helm-charts
@@ -43,6 +44,7 @@ go:
   - cbom-lens
   - cbom-repository
   - cert-manager-issuer
+  - connector-standard
   - go-sdk
   - hashicorp-vault-connector
   - otpki-connector
