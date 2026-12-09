@@ -112,9 +112,17 @@ jobs:
             while IFS= read -r path; do
               for dir in "${dirs[@]}"; do
                 dir="${dir#./}"; dir="${dir%/}"
-                rest="${path#"$dir"/}"
-                if [[ "$rest" != "$path" && "$rest" == */* && -f "$dir/${rest%%/*}/Chart.yaml" ]]; then
-                  charts+="$dir/${rest%%/*}"$'\n'
+                if [[ -z "$dir" || "$dir" == "." ]]; then
+                  # Charts at the repository root: paths carry no directory prefix.
+                  prefix=""
+                  rest="$path"
+                else
+                  prefix="$dir/"
+                  rest="${path#"$prefix"}"
+                  [[ "$rest" != "$path" ]] || continue
+                fi
+                if [[ "$rest" == */* && -f "$prefix${rest%%/*}/Chart.yaml" ]]; then
+                  charts+="$prefix${rest%%/*}"$'\n'
                 fi
               done
             done <<< "$paths"
