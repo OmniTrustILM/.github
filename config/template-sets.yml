@@ -1,0 +1,12 @@
+# Template sets: file groups copied to the repositories that opt in, in addition
+# to the templates every repository gets. Consumed by the repo-template-sync
+# workflow through .github/scripts/repo-template-sync/resolve-template-set.sh.
+#
+# source        directory under templates/; its files are copied to the target
+#               repository with the same relative paths (sync never deletes)
+# repositories  names of the repositories that receive the set; a repository
+#               listed in no set gets no set files, only the standard tasks
+sets:
+  connector:
+    source: templates/sets/connector
+    repositories: []

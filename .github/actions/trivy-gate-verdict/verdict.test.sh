@@ -140,7 +140,7 @@ assert_has "warn: summary lists the library finding" "$summary" \
 assert_has "warn: summary lists the OS finding" "$summary" \
   '| `HIGH` | `CVE-2026-0002` | `libssl3` | `3.0.17-1` | `3.0.18-1` |'
 assert_eq "warn: CRITICAL sorts first" '| `CRITICAL`' \
-  "$(printf '%s\n' "$summary" | grep -m1 -oE '^\| `(CRITICAL|HIGH)`')"
+  "$(grep -m1 -oE '^\| `(CRITICAL|HIGH)`' <<<"$summary")"
 assert_has "warn: the log points to the summary" "$log" \
   "Vulnerability gate (amd64): findings listed in the job summary (vulnerabilities: 2, other: 0)."
 assert_lacks "warn: the log carries no report values" "$log" "CVE-2026-47884"
@@ -226,7 +226,7 @@ assert_lacks "log: no legacy command smuggled in a value" "$log" "forged"
 # -- Severities a repo's own policy may report -------------------------------
 run_verdict warn "$LOWER_SEVERITIES"
 assert_eq "lower severities: MEDIUM sorts before an unknown severity" '| `MEDIUM`' \
-  "$(printf '%s\n' "$summary" | grep -m1 -oE '^\| `(MEDIUM|UNKNOWN)`')"
+  "$(grep -m1 -oE '^\| `(MEDIUM|UNKNOWN)`' <<<"$summary")"
 assert_has "lower severities: a missing fixed version stays empty" "$summary" \
   '| `UNKNOWN` | `CVE-2026-0005` | `unrated` | `1.0` |  |'
 

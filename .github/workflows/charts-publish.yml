@@ -1,0 +1,271 @@
+name: Publish charts (reusable)
+
+# Reusable workflow that publishes changed Helm charts to an OCI registry and
+# signs each pushed chart by digest with cosign. A branch push needs a
+# development version and also moves the floating 0.0.0 tag; a tag push needs a
+# release version. The caller keeps its own triggers.
+
+on:
+  workflow_call:
+    inputs:
+      chart-dirs:
+        description: "Directory holding the charts, passed to chart-testing"
+        required: false
+        type: string
+        default: deploy/charts
+      target-branch:
+        description: "No longer used: changed charts are found from the commit before the push, or the previous tag; kept so existing callers still work"
+        required: false
+        type: string
+        default: main
+      helm-version:
+        description: "Helm version to install"
+        required: false
+        type: string
+        default: v4.3.3
+      oci-registry:
+        description: "OCI registry hostname the charts are pushed to"
+        required: false
+        type: string
+        default: hub.omnitrustregistry.com
+      oci-repository:
+        description: "Repository (registry project) the charts are pushed to"
+        required: false
+        type: string
+        default: ilm-helm
+    secrets:
+      HELM_USERNAME:
+        description: "Registry user name"
+        required: true
+      HELM_PASSWORD:
+        description: "Registry password"
+        required: true
+      COSIGN_PRIVATE_KEY:
+        description: "Cosign private key"
+        required: true
+      COSIGN_PASSWORD:
+        description: "Password of the cosign private key"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish charts
+    runs-on: ubuntu-latest
+    env:
+      CHART_DIRS: ${{ inputs.chart-dirs }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ inputs.helm-version }}
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+          check-latest: true
+
+      - name: Set up chart-testing
+        uses: helm/chart-testing-action@720270857a28afd41e2426521a7801db09e9b510 # v2.9.0
+
+      - name: Detect changed charts
+        id: detect-changes
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            echo "Detected tag push: ${GITHUB_REF}"
+
+            # The nearest earlier tag in this release's own history, so rerunning an
+            # older release after a newer tag exists still compares against its predecessor.
+            since=$(git describe --tags --abbrev=0 "${GITHUB_SHA}^" 2>/dev/null || true)
+            echo "Previous tag: ${since:-none}"
+          else
+            echo "Detected branch push"
+            # Compare with the commit before the push, so every commit of a multi-commit
+            # push counts and a force push compares exactly the trees it replaced; fall
+            # back to the parent when that commit is unknown, and to publishing every
+            # chart when a root commit has no parent.
+            if [[ -n "$PUSH_BEFORE" && ! "$PUSH_BEFORE" =~ ^0+$ ]] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+              since="$PUSH_BEFORE"
+            else
+              since=$(git rev-parse --verify --quiet "HEAD^1" || true)
+            fi
+            echo "Comparing with $since"
+          fi
+
+          IFS=, read -ra dirs <<< "$CHART_DIRS"
+          charts=""
+          if [[ -n "$since" ]]; then
+            # A changed path counts for the chart directory under a chart dir that
+            # still holds a Chart.yaml, so a removed chart is not published.
+            paths=$(git diff --no-renames --name-only "$since" "$GITHUB_SHA" -- "${dirs[@]}")
+            while IFS= read -r path; do
+              for dir in "${dirs[@]}"; do
+                dir="${dir#./}"; dir="${dir%/}"
+                if [[ -z "$dir" || "$dir" == "." ]]; then
+                  # Charts at the repository root: paths carry no directory prefix.
+                  prefix=""
+                  rest="$path"
+                else
+                  prefix="$dir/"
+                  rest="${path#"$prefix"}"
+                  [[ "$rest" != "$path" ]] || continue
+                fi
+                if [[ "$rest" == */* && -f "$prefix${rest%%/*}/Chart.yaml" ]]; then
+                  charts+="$prefix${rest%%/*}"$'\n'
+                fi
+              done
+            done <<< "$paths"
+          else
+            echo "No previous tag: publishing every chart"
+            for dir in "${dirs[@]}"; do
+              if ! found=$(find "$dir" -mindepth 2 -maxdepth 2 -name Chart.yaml -exec dirname {} \;); then
+                echo "::error::Cannot list the charts in $dir"
+                exit 1
+              fi
+              charts+="$found"$'\n'
+            done
+          fi
+          changed=$(sed '/^$/d' <<< "$charts" | LC_ALL=C sort -u)
+
+          echo "$changed"
+
+          if [[ -n "$changed" ]]; then
+            echo "Charts changed"
+            {
+              echo "changed=true"
+              echo "changed_charts<<EOF"
+              echo "$changed"
+              echo "EOF"
+            } >> "$GITHUB_ENV"
+          else
+            echo "No chart changes detected"
+            echo "changed=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Skip publishing when no charts changed
+        if: env.changed != 'true'
+        run: echo "No chart changes detected -- skipping." && exit 0
+
+      - name: Check for development versions
+        if: env.changed == 'true' && github.ref_type == 'branch'
+        env:
+          changed_charts: ${{ env.changed_charts }}
+        run: |
+          for CHART in $changed_charts; do
+            version=$(yq ".version" < "${CHART}/Chart.yaml")
+            if [[ $version != *-develop ]]; then
+              echo "Chart $CHART has version '$version' but should be a development version (*-develop)"
+              exit 1
+            fi
+          done
+
+      - name: Check for release versions
+        if: env.changed == 'true' && github.ref_type == 'tag'
+        env:
+          changed_charts: ${{ env.changed_charts }}
+        run: |
+          for CHART in $changed_charts; do
+            version=$(yq ".version" < "${CHART}/Chart.yaml")
+            if [[ $version == *-develop ]]; then
+              echo "Chart $CHART has development version '$version' in a release branch"
+              exit 1
+            fi
+            if [[ $version == 0.0.0 ]]; then
+              echo "Chart $CHART has version 0.0.0, which is reserved for the develop tag"
+              exit 1
+            fi
+          done
+
+      - name: Run chart-testing (lint)
+        if: env.changed == 'true'
+        env:
+          changed_charts: ${{ env.changed_charts }}
+        run: ct lint --charts "$(paste -sd, - <<< "$changed_charts")" --chart-dirs "$CHART_DIRS" --check-version-increment=false
+
+      - name: Install Cosign
+        if: env.changed == 'true'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Install ORAS
+        if: env.changed == 'true' && github.ref_type == 'branch'
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        with:
+          version: 1.4.0
+
+      - name: Push charts
+        if: env.changed == 'true'
+        env:
+          changed_charts: ${{ env.changed_charts }}
+          HELM_OCI_REGISTRY: ${{ inputs.oci-registry }}
+          HELM_OCI_REPOSITORY: ${{ inputs.oci-repository }}
+          HELM_USERNAME: ${{ secrets.HELM_USERNAME }}
+          HELM_PASSWORD: ${{ secrets.HELM_PASSWORD }}
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          echo "Logging in to $HELM_OCI_REGISTRY"
+          helm registry login "$HELM_OCI_REGISTRY" --username "$HELM_USERNAME" --password-stdin <<<"$HELM_PASSWORD"
+
+          cosign login "$HELM_OCI_REGISTRY" --username "$HELM_USERNAME" --password-stdin <<<"$HELM_PASSWORD"
+
+          if [[ "${{ github.ref_type }}" == "branch" ]]; then
+            oras login "$HELM_OCI_REGISTRY" --username "$HELM_USERNAME" --password-stdin <<<"$HELM_PASSWORD"
+          fi
+
+          release_chart(){
+            CHART="$1"
+
+            name=$(yq ".name" < "${CHART}/Chart.yaml")
+            version=$(yq ".version" < "${CHART}/Chart.yaml")
+
+            echo "Releasing chart $CHART with version $version"
+
+            helm package "$CHART"
+            # Helm prints the digest on stdout or stderr depending on its version.
+            pushed=$(helm push "$name-$version.tgz" "oci://$HELM_OCI_REGISTRY/$HELM_OCI_REPOSITORY" 2>&1)
+            echo "$pushed"
+            digest=$(awk '/^Digest:/ {print $2; exit}' <<<"$pushed")
+            if [[ -z "$digest" ]]; then
+              echo "helm push reported no digest for $name-$version"
+              exit 1
+            fi
+
+            cosign sign --yes --key env://COSIGN_PRIVATE_KEY "$HELM_OCI_REGISTRY/$HELM_OCI_REPOSITORY/$name@$digest"
+
+            echo "Chart $name-$version pushed"
+
+            # Keep a floating 0.0.0 tag pointed at the latest branch push, so a
+            # cluster tracking "develop" always resolves the newest build. Tagging the
+            # digest moves the tag in one registry-neutral request. When a later commit
+            # on the branch changed this chart again, its own run moves the tag instead,
+            # so an older build never replaces a newer one.
+            if [[ "${{ github.ref_type }}" == "branch" ]]; then
+              git fetch --quiet origin "refs/heads/${GITHUB_REF_NAME}"
+              if git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- "$CHART"; then
+                echo "Point develop tag 0.0.0 at $digest"
+                oras tag "$HELM_OCI_REGISTRY/$HELM_OCI_REPOSITORY/$name@$digest" 0.0.0
+              else
+                echo "A later commit changed $CHART: leaving develop tag 0.0.0 to its run"
+              fi
+            fi
+          }
+
+          for CHART in $changed_charts
+          do
+            echo "Releasing $CHART"
+            release_chart "$CHART"
+          done
+
+          echo "Logging out from $HELM_OCI_REGISTRY"
+          helm registry logout "$HELM_OCI_REGISTRY"
