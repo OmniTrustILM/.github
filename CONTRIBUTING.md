@@ -159,3 +159,18 @@ For all development tasks, we prefer:
 ## Semantic versioning
 
 We are using [Semantic Versioning](https://semver.org/) for ILM platform.
+
+### Helm chart versioning
+
+Every Helm chart, in the helm-charts repository and in a component's own repository, follows the version of the application it deploys:
+
+| State | Chart `version` | `appVersion` |
+|---|---|---|
+| Released with the application | `1.1.0` | `1.1.0` |
+| Changed for the next application release | `1.2.0-develop` | `1.2.0` |
+| Changed alone, after release `1.1.0` | `1.1.0-1-develop`, released as `1.1.0-1` | `1.1.0` |
+| Changed alone again | `1.1.0-2-develop`, released as `1.1.0-2` | `1.1.0` |
+
+The chart publish workflows recognize a development version by its `-develop` suffix: a branch push accepts only development versions, and a release tag accepts only release versions.
+
+To release, set the chart's `version` and `appVersion` to the release version in a commit before you push the release tag. A tag pushed while the chart still has a `-develop` version fails to publish it. In a component's own repository, a chart-only release `1.1.0-1` needs its own tag, which also publishes an application image with that tag.
