@@ -9,4 +9,8 @@
 sets:
   connector:
     source: templates/sets/connector
-    repositories: []
+    repositories:
+      - acme-connector
+      - digicert-connector
+      - dlm-connector
+      - mrtd-sod-formatting-connector
