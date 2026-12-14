@@ -85,7 +85,10 @@ run() {
   set -e
 }
 creates() { grep -c '^pr create' "$tmp/state/gh.log" || true; }
-remote() { git -C "$tmp/origin.git" rev-parse --verify --quiet "refs/heads/$1" || true; }
+remote() {
+  local ref="$1"
+  git -C "$tmp/origin.git" rev-parse --verify --quiet "refs/heads/$ref" || true
+}
 
 main_before="$(remote main)"
 run

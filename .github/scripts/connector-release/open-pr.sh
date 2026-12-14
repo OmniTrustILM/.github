@@ -17,7 +17,10 @@ url="${CATALOG_URL:-https://github.com/$CATALOG_REPOSITORY.git}"
 
 fail() { echo "::error::$*"; exit 1; }
 
-field() { yq -r "$1 // \"\"" < "$MANIFEST"; }
+field() {
+  local path="$1"
+  yq -r "$path // \"\"" < "$MANIFEST"
+}
 
 # segment refuses a manifest field that cannot be one path segment.
 segment() {
