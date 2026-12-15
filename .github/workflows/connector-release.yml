@@ -1,0 +1,173 @@
+name: Connector release (reusable)
+
+# Reusable workflow that brings a published connector release into a connector
+# catalog. It checks that the repository may release into the chosen catalog,
+# builds the release manifest with connector-check release-manifest on the
+# release tag (waiting for the image, the chart and their signatures), and
+# opens a pull request in the catalog with the manifest and the regenerated
+# index. A rerun for the same release opens no second pull request.
+#
+# Caller, in the connector repository's .github/workflows/connector-release.yml:
+#
+#   name: Connector release
+#   on:
+#     release:
+#       types: [published]
+#     workflow_dispatch:
+#       inputs:
+#         tag:
+#           description: "Release tag to bring into the catalog"
+#           required: true
+#           type: string
+#   permissions:
+#     contents: read
+#   jobs:
+#     release:
+#       uses: OmniTrustILM/.github/.github/workflows/connector-release.yml@main
+#       with:
+#         catalog: private
+#         check-version: 1.1.0
+#         tag: ${{ inputs.tag }}
+#       secrets:
+#         CATALOG_APP_ID: ${{ secrets.CATALOG_APP_ID }}
+#         CATALOG_APP_PRIVATE_KEY: ${{ secrets.CATALOG_APP_PRIVATE_KEY }}
+#         CONTAINER_REGISTRY_USERNAME: ${{ secrets.CONTAINER_REGISTRY_USERNAME }}
+#         CONTAINER_REGISTRY_PASSWORD: ${{ secrets.CONTAINER_REGISTRY_PASSWORD }}
+
+on:
+  workflow_call:
+    inputs:
+      catalog:
+        description: "Target catalog: public or private. A repository that is not public needs consent for public"
+        required: true
+        type: string
+      check-version:
+        description: "connector-check image tag, pinned by the caller"
+        required: true
+        type: string
+      check-image:
+        description: "connector-check image repository"
+        required: false
+        type: string
+        default: hub.omnitrustregistry.com/ilm/connector-check
+      timeout-minutes:
+        description: "How long to wait for the image, the chart and their signatures"
+        required: false
+        type: number
+        default: 30
+      tag:
+        description: "Release tag; empty takes the tag of the published release"
+        required: false
+        type: string
+        default: ""
+      chart-repository:
+        description: "Where the chart is published (oci://...); empty takes connector-check's default"
+        required: false
+        type: string
+        default: ""
+    secrets:
+      CATALOG_APP_ID:
+        required: true
+      CATALOG_APP_PRIVATE_KEY:
+        required: true
+      CONTAINER_REGISTRY_USERNAME:
+        required: false
+      CONTAINER_REGISTRY_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Release into the catalog
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: connector-release-${{ github.repository }}-${{ inputs.tag || github.event.release.tag_name }}
+      cancel-in-progress: false
+    env:
+      CHECK_IMAGE: ${{ inputs.check-image }}:${{ inputs.check-version }}
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      REPOSITORY_URL: https://github.com/${{ github.repository }}
+      VISIBILITY: ${{ github.event.repository.visibility }}
+      HAS_REGISTRY_LOGIN: ${{ secrets.CONTAINER_REGISTRY_USERNAME != '' }}
+    steps:
+      - name: Check out the release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OmniTrustILM/.github
+          ref: main
+          path: tooling
+          sparse-checkout: .github/scripts/connector-release
+          persist-credentials: false
+
+      - name: Mint a token to read consent
+        id: consent-token
+        if: inputs.catalog == 'public' && github.event.repository.visibility != 'public'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.CATALOG_APP_ID }}
+          private-key: ${{ secrets.CATALOG_APP_PRIVATE_KEY }}
+          owner: OmniTrustILM
+          repositories: connector-catalog
+          permission-contents: read
+
+      - name: Check the target catalog
+        id: guard
+        env:
+          CATALOG: ${{ inputs.catalog }}
+          GH_TOKEN: ${{ steps.consent-token.outputs.token }}
+        run: bash tooling/.github/scripts/connector-release/guard.sh
+
+      - name: Check out the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Log in to the registry
+        if: env.HAS_REGISTRY_LOGIN == 'true'
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: hub.omnitrustregistry.com
+          username: ${{ secrets.CONTAINER_REGISTRY_USERNAME }}
+          password: ${{ secrets.CONTAINER_REGISTRY_PASSWORD }}
+
+      - name: Read the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/notes.md"
+
+      - name: Build the release manifest
+        env:
+          IMAGE: ${{ env.CHECK_IMAGE }}
+          SOURCE_DIR: source
+          NOTES_FILE: ${{ runner.temp }}/notes.md
+          OUT: ${{ runner.temp }}/manifest/manifest.yaml
+          TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+          CHART_REPOSITORY: ${{ inputs.chart-repository }}
+        run: bash tooling/.github/scripts/connector-release/build-manifest.sh
+
+      - name: Mint a token for the catalog
+        id: catalog-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.CATALOG_APP_ID }}
+          private-key: ${{ secrets.CATALOG_APP_PRIVATE_KEY }}
+          owner: OmniTrustILM
+          repositories: ${{ steps.guard.outputs.catalog-name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open the catalog pull request
+        env:
+          MANIFEST: ${{ runner.temp }}/manifest/manifest.yaml
+          CATALOG_REPOSITORY: ${{ steps.guard.outputs.catalog-repository }}
+          APP_SLUG: ${{ steps.catalog-token.outputs.app-slug }}
+          RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ env.TAG }}
+          GH_TOKEN: ${{ steps.catalog-token.outputs.token }}
+        run: bash tooling/.github/scripts/connector-release/open-pr.sh
