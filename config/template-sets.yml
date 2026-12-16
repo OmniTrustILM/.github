@@ -11,6 +11,7 @@ sets:
     source: templates/sets/connector
     repositories:
       - acme-connector
+      - common-credential-provider
       - digicert-connector
       - dlm-connector
       - mrtd-sod-formatting-connector
