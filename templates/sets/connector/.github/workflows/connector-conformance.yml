@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   conformance:
-    uses: OmniTrustILM/.github/.github/workflows/connector-conformance.yml@main
+    uses: OmniTrustILM/.github/.github/workflows/connector-conformance.yml@c80ea4606685946020589621e19ad0aaa8064481 # main
     with:
       rules-version: "1.0.0"
       check-version: "1.0.0"
