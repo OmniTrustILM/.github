@@ -17,6 +17,8 @@ set -euo pipefail
 
 # shellcheck source=/dev/null
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/codeowners-sentinel.sh"
+# shellcheck source=/dev/null
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/unsafe-destination.sh"
 
 cd target
 git config user.name "ilm-project-bot[bot]"
@@ -89,7 +91,7 @@ if [ "$co_rc" -eq 0 ]; then
   for loc in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
     if [ -f "$loc" ]; then existing_co="$loc"; break; fi
   done
-  if [ -n "$existing_co" ] && ! head -n1 "$existing_co" | grep -qF "$CODEOWNERS_SENTINEL"; then
+  if [[ -n "$existing_co" ]] && ! grep -qF "$CODEOWNERS_SENTINEL" < <(head -n1 "$existing_co"); then
     echo "::warning::$REPO_NAME has an existing $existing_co not managed by sync — skipping CODEOWNERS"
     echo "- CODEOWNERS: skipped (existing $existing_co not sync-managed)" >> "$summary_file"
   else
@@ -112,6 +114,42 @@ else
   exit "$co_rc"
 fi
 rm -f "$co_tmp"
+
+# ---------- Task 4: connector template set ----------
+# Files are only copied, never deleted, so a file the repo removed from the set stays.
+set_tmp=$(mktemp)
+set +e
+bash ../source/.github/scripts/repo-template-sync/resolve-template-set.sh \
+  "$REPO_NAME" ../source/config/template-sets.yml > "$set_tmp"
+set_rc=$?
+set -e
+if [[ "$set_rc" -eq 0 ]]; then
+  while IFS=$'\t' read -r _ set_dst; do
+    if unsafe_destination "$PWD" "$set_dst"; then
+      echo "::error::$REPO_NAME: $set_dst is a symlink, sits behind a symlink or a file, or is a directory; nothing was synced"
+      exit 1
+    fi
+  done < "$set_tmp"
+  set_targets=()
+  while IFS=$'\t' read -r set_src set_dst; do
+    mkdir -p "$(dirname "$set_dst")"
+    cp "../source/$set_src" "$set_dst"
+    set_targets+=("$set_dst")
+  done < "$set_tmp"
+  git add -- "${set_targets[@]}"
+  if ! git diff --cached --quiet; then
+    git commit -m "chore: sync template sets from org template"
+    commits_made=$((commits_made + 1))
+    echo "- template sets: synced" >> "$summary_file"
+  else
+    echo "- template sets: no change" >> "$summary_file"
+  fi
+elif [[ "$set_rc" -ne 3 ]]; then
+  rm -f "$set_tmp"
+  echo "::error::resolve-template-set.sh failed for $REPO_NAME (rc=$set_rc)"
+  exit "$set_rc"
+fi
+rm -f "$set_tmp"
 
 # ---------- Skip PR if no commits ----------
 if [ "$commits_made" -eq 0 ]; then

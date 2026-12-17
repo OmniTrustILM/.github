@@ -32,7 +32,7 @@ VERSION=$(printf '%s\n' "$ISSUE_BODY" | grep -A2 '### Version Number' | tail -1 
 # ISSUE_LABELS is comma-joined by the workflow; wrap the haystack and
 # needle in commas to avoid matching labels like "not-a-vulnerability".
 PRIORITY=""
-if printf '%s' ",$ISSUE_LABELS," | grep -q ",vulnerability,"; then
+if grep -q ",vulnerability," <<<",$ISSUE_LABELS,"; then
   if [ -z "$SEVERITY" ]; then
     SEVERITY="Critical"
     echo "Vulnerability without Severity — defaulting to Critical"

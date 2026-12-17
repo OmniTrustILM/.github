@@ -25,7 +25,7 @@ This is the **OmniTrustILM `.github` repository** — the organization-wide defa
 - `templates/` — files synced OUT to every org repo
   - `templates/labels.yml`, `templates/release.yml` — propagated via sync workflows
   - `templates/caller-workflows/` — caller workflow files that land in each repo's `.github/workflows/` to invoke the composite actions below
-- `config/` — files consumed HERE or by external automation (triage rules; and `repo-domains.yml`, consumed by the repo-template-sync workflow to render per-repo CODEOWNERS)
+- `config/` — files consumed HERE or by external automation (triage rules; `repo-domains.yml`, consumed by the repo-template-sync workflow to render per-repo CODEOWNERS; and `template-sets.yml`, which lists the repos that receive each `templates/sets/<set>/` directory)
 - `.github/workflows/` — GitHub Actions workflows that run in THIS repo (required path)
 - `.github/actions/` — composite actions consumed by caller workflows in other org repos (and by this repo's own reusable container workflows); each action is a directory with `action.yml` + its shell script
 - `.github/scripts/` — bash scripts called by workflows in this repo (label-sync, project-health-report, release-yml-sync, repo-template-sync)
@@ -68,7 +68,7 @@ Sync / template distribution:
 
 - **Label Sync** (`.github/workflows/label-sync.yml`) — push to `main` on `templates/labels.yml` changes, or manual. Syncs labels to all non-archived org repos.
 - **Release.yml Sync** (`.github/workflows/release-yml-sync.yml`) — manual dispatch. Opens PRs in target repos to adopt `templates/release.yml`. Useful for release.yml-only hotfixes.
-- **Repo Template Sync** (`.github/workflows/repo-template-sync.yml`) — manual dispatch. Orchestrator that aligns each target repo with `templates/release.yml`, `templates/caller-workflows/*.yml`, and a per-repo `.github/CODEOWNERS` rendered from `config/repo-domains.yml`, opening a single PR per repo with up to three commits (skipping tasks with no drift).
+- **Repo Template Sync** (`.github/workflows/repo-template-sync.yml`) — manual dispatch. Orchestrator that aligns each target repo with `templates/release.yml`, `templates/caller-workflows/*.yml`, and a per-repo `.github/CODEOWNERS` rendered from `config/repo-domains.yml`, and the files of each template set (`config/template-sets.yml`, sources under `templates/sets/`) for the repos that set lists, opening a single PR per repo with up to four commits (skipping tasks with no drift). Template sets only add or update files and never touch a repo they do not list.
 
 Reporting and CI:
 
@@ -85,6 +85,8 @@ Reusable workflows (called by other org repos' caller workflows):
   Both workflows also accept `artifact-namespace`. Artifact names are scoped to the caller's *run*, not to the call, so a caller that invokes either workflow more than once in a single run — a matrix over `uses:`, one row per image variant — must pass a distinct namespace per call; without it the second call publishes a wrong image under a correct-looking tag. The namespace is joined to the artifact name by a reserved `~` it may not itself contain. The default is empty, which keeps the historical unprefixed names for every single-call caller. Note that a matrix over `containers-test.yml` also renames its job contexts (`test / Build amd64` becomes `test (<row>) / Build amd64`), which breaks any ruleset pinning them.
 
   Both workflows also accept `read-token-repositories`, for a build that reads private repositories such as a private Go module. Each build job then mints a read-only GitHub App token for those repositories, and the build gets it as the BuildKit secret `read-token-secret-id` names. `read-token-owner` names the repositories' owner when it differs from the caller's. The caller maps the App's credentials onto `READ_TOKEN_APP_ID` and `READ_TOKEN_APP_PRIVATE_KEY` explicitly, because `secrets: inherit` passes each secret under its own name. The workflow mints the token because a calling job runs only the called workflow. An opted-in build caches only the final image's layers, so a build stage that fetched the private source stays out of the Actions cache. It fails on a fork pull request whenever GitHub withholds the secrets there, and it refuses `ref`, which may name a fork's code.
+
+- **Connector release** (`.github/workflows/connector-release.yml`) — called by a connector repository on `release: published` and on dispatch with a `tag`; the caller example is in the workflow's header. It checks out its scripts (`.github/scripts/connector-release/`, each with a `*.test.sh` suite) from this repository at `main`. A repository that is not public may target `catalog: public` only when the public catalog's `consent.yaml` lists it. It retries `release-manifest` while the artifacts or signatures are missing (exit code 2) up to `timeout-minutes`, then opens one pull request per release in `OmniTrustILM/connector-catalog` or `connector-catalog-private` as the `ilm-catalog-publisher` app (`CATALOG_APP_ID` / `CATALOG_APP_PRIVATE_KEY`); a rerun opens none, and a release already merged with other content fails.
 
 ### Composite actions (consumed by caller workflows in target repos)
 

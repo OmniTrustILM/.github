@@ -1,0 +1,21 @@
+name: Connector conformance summary
+description: >-
+  Write the findings of a connector-check JSON report to the job summary as a
+  table and emit one error or warning annotation per finding.
+
+inputs:
+  report:
+    description: Path to the connector-check JSON report.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Summarize findings
+      shell: bash
+      env:
+        REPORT: ${{ inputs.report }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        bash "$ACTION_PATH/summarize.sh" < "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+        bash "$ACTION_PATH/summarize.sh" annotations < "$REPORT"

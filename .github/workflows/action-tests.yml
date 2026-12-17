@@ -1,8 +1,9 @@
 name: Action tests
 
 # Runs the shell test suites in this repo: composite actions (e.g. the
-# resolve-trivy-config security-gate resolver), repo scripts (repo-template-sync's
-# render-codeowners resolver), and Claude Code skills (e.g. pr-hygiene's target
+# resolve-trivy-config security-gate resolver and the connector-conformance-summary
+# findings report), repo scripts (repo-template-sync's
+# render-codeowners resolver and resolve-template-set), and Claude Code skills (e.g. pr-hygiene's target
 # resolver). ShellCheck lints those scripts; this workflow actually executes
 # their tests so a regression — a silently weakened vuln gate, a CODEOWNERS
 # resolver that mis-assigns ownership, or a broken skill output contract —
@@ -15,12 +16,16 @@ on:
       - ".github/actions/**"
       - ".github/scripts/**"
       - ".claude/skills/**"
+      - "config/**"
+      - "templates/**"
       - ".github/workflows/action-tests.yml"
   pull_request:
     paths:
       - ".github/actions/**"
       - ".github/scripts/**"
       - ".claude/skills/**"
+      - "config/**"
+      - "templates/**"
       - ".github/workflows/action-tests.yml"
 
 permissions:
@@ -32,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Some script test suites (render-codeowners) require mikefarah yq v4.
+      # Some script test suites (render-codeowners, resolve-template-set) require mikefarah yq v4.
       - name: Install yq
         run: |
           sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.45.1/yq_linux_amd64
