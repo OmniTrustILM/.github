@@ -16,3 +16,4 @@ sets:
       - dlm-connector
       - ip-discovery-provider
       - mrtd-sod-formatting-connector
+      - otpki-connector
