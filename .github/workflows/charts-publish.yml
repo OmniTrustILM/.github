@@ -4,7 +4,9 @@ name: Publish charts (reusable)
 # signs each pushed chart by digest with cosign. A branch push publishes only
 # development versions and also moves the floating 0.0.0 tag; a tag push
 # publishes only release versions. Other changed charts are skipped and listed
-# in the job summary. The caller keeps its own triggers.
+# in the job summary. When the caller names an umbrella chart, a change to any
+# other chart publishes the umbrella too, always last, because it packages copies
+# of them. The caller keeps its own triggers.
 
 on:
   workflow_call:
@@ -14,6 +16,11 @@ on:
         required: false
         type: string
         default: deploy/charts
+      umbrella-chart:
+        description: "Directory of an umbrella chart in chart-dirs that packages copies of the other charts, such as charts/ilm. It is linted and published last whenever any chart changes. Empty: no umbrella"
+        required: false
+        type: string
+        default: ""
       target-branch:
         description: "No longer used: changed charts are found from the commit before the push, or the previous tag; kept so existing callers still work"
         required: false
@@ -82,7 +89,14 @@ jobs:
         id: detect-changes
         env:
           PUSH_BEFORE: ${{ github.event.before }}
+          UMBRELLA_CHART: ${{ inputs.umbrella-chart }}
         run: |
+          umbrella="${UMBRELLA_CHART#./}"; umbrella="${umbrella%/}"
+          if [[ -n "$umbrella" && ! -f "$umbrella/Chart.yaml" ]]; then
+            echo "::error::The umbrella chart $umbrella has no Chart.yaml"
+            exit 1
+          fi
+
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
             echo "Detected tag push: ${GITHUB_REF}"
 
@@ -139,12 +153,20 @@ jobs:
           fi
           changed=$(sed '/^$/d' <<< "$charts" | LC_ALL=C sort -u)
 
+          # The umbrella holds copies of the other charts, so any change publishes it,
+          # after all of them.
+          if [[ -n "$umbrella" && -n "$changed" ]]; then
+            others=$(awk -v umbrella="$umbrella" '{ sub(/^\.\//, "") } $0 != umbrella' <<< "$changed")
+            changed="${others:+$others$'\n'}$umbrella"
+          fi
+
           echo "$changed"
 
           if [[ -n "$changed" ]]; then
             echo "Charts changed"
             {
               echo "changed=true"
+              echo "umbrella=$umbrella"
               echo "changed_charts<<EOF"
               echo "$changed"
               echo "EOF"
@@ -272,10 +294,16 @@ jobs:
             # cluster tracking "develop" always resolves the newest build. Tagging the
             # digest moves the tag in one registry-neutral request. When a later commit
             # on the branch changed this chart again, its own run moves the tag instead,
-            # so an older build never replaces a newer one.
+            # so an older build never replaces a newer one. For the umbrella, a change to
+            # any chart counts, because that run publishes the umbrella again.
             if [[ "${{ github.ref_type }}" == "branch" ]]; then
               git fetch --quiet origin "refs/heads/${GITHUB_REF_NAME}"
-              if git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- "$CHART"; then
+              sources=("$CHART")
+              if [[ "$CHART" == "$umbrella" ]]; then
+                IFS=, read -ra dirs <<< "$CHART_DIRS"
+                mapfile -t sources < <(find "${dirs[@]}" -mindepth 2 -maxdepth 2 -name Chart.yaml -exec dirname {} \;)
+              fi
+              if git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- "${sources[@]}"; then
                 echo "Point develop tag 0.0.0 at $digest"
                 oras tag "$HELM_OCI_REGISTRY/$HELM_OCI_REPOSITORY/$name@$digest" 0.0.0
               else
