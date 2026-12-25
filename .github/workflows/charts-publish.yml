@@ -235,6 +235,30 @@ jobs:
             echo "changed=false" >> "$GITHUB_ENV"
           fi
 
+      # Helm packages a file:// subchart as it is on disk, and linting builds only the
+      # dependencies of the published charts. Without this step, a subchart that did not
+      # change itself would be packaged without its own dependencies.
+      - name: Build the dependencies of local subcharts
+        if: env.changed == 'true'
+        env:
+          changed_charts: ${{ env.changed_charts }}
+        run: |
+          build_subcharts() {
+            local repositories repository subchart
+            repositories=$(yq '.dependencies[].repository | select(. == "file://*")' "$1/Chart.yaml")
+            for repository in $repositories; do
+              subchart="$1/${repository#file://}"
+              # Deepest first, so each chart packages complete subcharts.
+              build_subcharts "$subchart"
+              echo "Building the dependencies of $subchart"
+              helm dependency build "$subchart"
+            done
+          }
+
+          for CHART in $changed_charts; do
+            build_subcharts "$CHART"
+          done
+
       - name: Run chart-testing (lint)
         if: env.changed == 'true'
         env:
