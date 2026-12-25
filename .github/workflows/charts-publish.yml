@@ -304,8 +304,7 @@ jobs:
               sources=("$CHART")
               if [[ "$CHART" == "$umbrella" ]]; then
                 IFS=, read -ra dirs <<< "$CHART_DIRS"
-                sources=()
-                for dir in "${dirs[@]}"; do sources+=(":(glob)${dir%/}/*/**"); done
+                mapfile -t sources < <(for commit in "$GITHUB_SHA" FETCH_HEAD; do git ls-tree -r --name-only "$commit" -- "${dirs[@]}"; done | sed -n 's:/Chart\.yaml$::p')
               fi
               if git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- "${sources[@]}"; then
                 echo "Point develop tag 0.0.0 at $digest"
