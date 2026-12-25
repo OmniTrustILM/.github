@@ -120,6 +120,7 @@ jobs:
 
           IFS=, read -ra dirs <<< "$CHART_DIRS"
           charts=""
+          removed=""
           if [[ -n "$since" ]]; then
             # A changed path counts for the chart directory under a chart dir that
             # still holds a Chart.yaml, so a removed chart is not published.
@@ -138,6 +139,8 @@ jobs:
                 fi
                 if [[ "$rest" == */* && -f "$prefix${rest%%/*}/Chart.yaml" ]]; then
                   charts+="$prefix${rest%%/*}"$'\n'
+                elif [[ "$rest" == */* ]] && git cat-file -e "$since:$prefix${rest%%/*}/Chart.yaml" 2>/dev/null; then
+                  removed=true
                 fi
               done
             done <<< "$paths"
@@ -153,9 +156,9 @@ jobs:
           fi
           changed=$(sed '/^$/d' <<< "$charts" | LC_ALL=C sort -u)
 
-          # The umbrella holds copies of the other charts, so any change publishes it,
-          # after all of them.
-          if [[ -n "$umbrella" && -n "$changed" ]]; then
+          # The umbrella holds copies of the other charts, so any change, a removed chart
+          # included, publishes it, after all of them.
+          if [[ -n "$umbrella" && -n "$changed$removed" ]]; then
             others=$(awk -v umbrella="$umbrella" '{ sub(/^\.\//, "") } $0 != umbrella' <<< "$changed")
             changed="${others:+$others$'\n'}$umbrella"
           fi
@@ -301,7 +304,8 @@ jobs:
               sources=("$CHART")
               if [[ "$CHART" == "$umbrella" ]]; then
                 IFS=, read -ra dirs <<< "$CHART_DIRS"
-                mapfile -t sources < <(find "${dirs[@]}" -mindepth 2 -maxdepth 2 -name Chart.yaml -exec dirname {} \;)
+                sources=()
+                for dir in "${dirs[@]}"; do sources+=(":(glob)${dir%/}/*/**"); done
               fi
               if git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- "${sources[@]}"; then
                 echo "Point develop tag 0.0.0 at $digest"
