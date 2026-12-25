@@ -11,9 +11,12 @@ sets:
     source: templates/sets/connector
     repositories:
       - acme-connector
+      - ades-formatting-connector
       - common-credential-provider
       - digicert-connector
       - dlm-connector
+      - ejbca-ng-connector
       - ip-discovery-provider
       - mrtd-sod-formatting-connector
       - otpki-connector
+      - pkcs11-cryptography-provider
