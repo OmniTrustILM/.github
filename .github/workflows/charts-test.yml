@@ -5,7 +5,8 @@ name: Test charts (reusable)
 # helm unittest and a chart-testing install on a kind cluster. The caller keeps
 # its own triggers and may add jobs of its own. An image the install needs is
 # built and loaded into the kind cluster through the image input, because a
-# separate caller job cannot share that cluster.
+# separate caller job cannot share that cluster. For the same reason, services the
+# charts need, such as a database, come from a Compose file of the caller.
 
 on:
   workflow_call:
@@ -15,6 +16,11 @@ on:
         required: false
         type: string
         default: deploy/charts
+      umbrella-chart:
+        description: "Directory of an umbrella chart in chart-dirs that packages copies of the other charts, such as charts/ilm. It is checked, linted and installed whenever any chart changes. Empty: no umbrella"
+        required: false
+        type: string
+        default: ''
       target-branch:
         description: "Branch the changed charts are compared against"
         required: false
@@ -40,6 +46,11 @@ on:
         required: false
         type: string
         default: ''
+      services-compose-file:
+        description: "Docker Compose file with services the charts need during the install; the charts reach their published ports at 172.17.0.1. The install waits for the health checks. Empty skips it"
+        required: false
+        type: string
+        default: ''
       pull-secret-name:
         description: "Name of the image pull secret to create in the testing namespace; empty skips it"
         required: false
@@ -50,6 +61,13 @@ on:
         required: false
         type: string
         default: hub.omnitrustregistry.com
+    secrets:
+      PULL_SECRET_USERNAME:
+        description: "Registry user name for the image pull secret; without it the secret holds placeholder credentials. GitHub withholds secrets from fork pull requests of public repositories"
+        required: false
+      PULL_SECRET_PASSWORD:
+        description: "Registry password for the image pull secret"
+        required: false
 
 permissions:
   contents: read
@@ -84,8 +102,27 @@ jobs:
 
       - name: Detect changed charts
         id: list-changed
+        env:
+          UMBRELLA_CHART: ${{ inputs.umbrella-chart }}
         run: |
+          umbrella="${UMBRELLA_CHART#./}"; umbrella="${umbrella%/}"
+          if [[ -n "$umbrella" && ! -f "$umbrella/Chart.yaml" ]]; then
+            echo "::error::The umbrella chart $umbrella has no Chart.yaml"
+            exit 1
+          fi
+
           changed=$(ct list-changed --target-branch "$TARGET_BRANCH" --chart-dirs "$CHART_DIRS")
+
+          # chart-testing finds only charts whose own files changed. The umbrella holds
+          # copies of the other charts, so it is added when one of them changed or was removed.
+          if [[ -n "$umbrella" ]] && ! grep -qxF -- "$umbrella" <<< "$changed"; then
+            IFS=, read -ra dirs <<< "$CHART_DIRS"
+            removed=$(git diff --no-renames --diff-filter=D --name-only "origin/$TARGET_BRANCH...HEAD" -- "${dirs[@]}" | sed -n '/\/Chart\.yaml$/p')
+            if [[ -n "$changed$removed" ]]; then
+              changed="${changed:+$changed$'\n'}$umbrella"
+              echo "umbrella_added=$umbrella" >> "$GITHUB_ENV"
+            fi
+          fi
           echo "$changed"
 
           if [[ -n "$changed" ]]; then
@@ -139,6 +176,10 @@ jobs:
         if: env.changed == 'true'
         run: ct lint --target-branch "$TARGET_BRANCH" --chart-dirs "$CHART_DIRS" --check-version-increment=false
 
+      - name: Lint the umbrella chart
+        if: env.umbrella_added != ''
+        run: ct lint --charts "$umbrella_added" --chart-dirs "$CHART_DIRS" --check-version-increment=false
+
       - name: Run helm-unittest
         if: inputs.unittest && env.changed == 'true'
         env:
@@ -175,21 +216,33 @@ jobs:
           docker build -t "$IMAGE" .
           kind load docker-image "$IMAGE" --name chart-testing
 
-      # The chart references the secret by name, so it must exist; the image is
-      # already loaded into kind, so the credentials are placeholders.
+      - name: Start the services
+        if: inputs.install && inputs.services-compose-file != '' && env.changed == 'true'
+        env:
+          COMPOSE_FILE: ${{ inputs.services-compose-file }}
+        run: docker compose up --detach --wait
+
+      # The chart references the secret by name, so it must exist. Placeholder
+      # credentials are enough when the image is already loaded into kind.
       - name: Create the image pull secret
         if: inputs.install && inputs.pull-secret-name != '' && env.changed == 'true'
         env:
           SECRET_NAME: ${{ inputs.pull-secret-name }}
           REGISTRY_SERVER: ${{ inputs.pull-secret-server }}
+          REGISTRY_USERNAME: ${{ secrets.PULL_SECRET_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.PULL_SECRET_PASSWORD }}
         run: |
           kubectl create secret docker-registry "$SECRET_NAME" \
             --namespace chart-testing \
             --docker-server="$REGISTRY_SERVER" \
-            --docker-username=placeholder \
-            --docker-password=placeholder
+            --docker-username="${REGISTRY_USERNAME:-placeholder}" \
+            --docker-password="${REGISTRY_PASSWORD:-placeholder}"
 
       - name: Run chart-testing (install)
         if: inputs.install && env.changed == 'true'
         run: |
           ct install --namespace chart-testing --target-branch "$TARGET_BRANCH" --chart-dirs "$CHART_DIRS"
+
+      - name: Install the umbrella chart
+        if: inputs.install && env.umbrella_added != ''
+        run: ct install --namespace chart-testing --target-branch "$TARGET_BRANCH" --charts "$umbrella_added" --chart-dirs "$CHART_DIRS"
