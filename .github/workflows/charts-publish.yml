@@ -1,9 +1,10 @@
 name: Publish charts (reusable)
 
 # Reusable workflow that publishes changed Helm charts to an OCI registry and
-# signs each pushed chart by digest with cosign. A branch push needs a
-# development version and also moves the floating 0.0.0 tag; a tag push needs a
-# release version. The caller keeps its own triggers.
+# signs each pushed chart by digest with cosign. A branch push publishes only
+# development versions and also moves the floating 0.0.0 tag; a tag push
+# publishes only release versions. Other changed charts are skipped and listed
+# in the job summary. The caller keeps its own triggers.
 
 on:
   workflow_call:
@@ -157,35 +158,57 @@ jobs:
         if: env.changed != 'true'
         run: echo "No chart changes detected -- skipping." && exit 0
 
-      - name: Check for development versions
-        if: env.changed == 'true' && github.ref_type == 'branch'
+      # A branch publishes only development versions and a tag only release versions,
+      # so the other charts are left out. On a branch that is the normal result of
+      # merging a release. On a tag it may be a forgotten version change, so it warns.
+      - name: Select charts to publish
+        if: env.changed == 'true'
         env:
           changed_charts: ${{ env.changed_charts }}
         run: |
+          selected=""
+          skipped=""
           for CHART in $changed_charts; do
+            name=$(yq ".name" < "${CHART}/Chart.yaml")
             version=$(yq ".version" < "${CHART}/Chart.yaml")
-            if [[ $version != *-develop ]]; then
-              echo "Chart $CHART has version '$version' but should be a development version (*-develop)"
+            if [[ $GITHUB_REF_TYPE == tag && $version == 0.0.0 ]]; then
+              echo "::error::Chart $name has version 0.0.0, which is reserved for the develop tag"
               exit 1
             fi
+            if [[ $GITHUB_REF_TYPE == tag && $version == *-develop ]]; then
+              level=warning
+              reason="a tag publishes only release versions"
+            elif [[ $GITHUB_REF_TYPE != tag && $version != *-develop ]]; then
+              level=notice
+              reason="a branch publishes only -develop versions"
+            else
+              selected+="$CHART"$'\n'
+              continue
+            fi
+            echo "::$level title=Chart not published::$name $version: $reason"
+            skipped+="| $name | $version | $reason |"$'\n'
           done
 
-      - name: Check for release versions
-        if: env.changed == 'true' && github.ref_type == 'tag'
-        env:
-          changed_charts: ${{ env.changed_charts }}
-        run: |
-          for CHART in $changed_charts; do
-            version=$(yq ".version" < "${CHART}/Chart.yaml")
-            if [[ $version == *-develop ]]; then
-              echo "Chart $CHART has development version '$version' in a release branch"
-              exit 1
-            fi
-            if [[ $version == 0.0.0 ]]; then
-              echo "Chart $CHART has version 0.0.0, which is reserved for the develop tag"
-              exit 1
-            fi
-          done
+          if [[ -n "$skipped" ]]; then
+            {
+              echo "### Charts not published"
+              echo
+              echo "| Chart | Version | Reason |"
+              echo "|---|---|---|"
+              echo "$skipped"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [[ -n "$selected" ]]; then
+            {
+              echo "changed_charts<<EOF"
+              echo "${selected%$'\n'}"
+              echo "EOF"
+            } >> "$GITHUB_ENV"
+          else
+            echo "No chart left to publish"
+            echo "changed=false" >> "$GITHUB_ENV"
+          fi
 
       - name: Run chart-testing (lint)
         if: env.changed == 'true'
