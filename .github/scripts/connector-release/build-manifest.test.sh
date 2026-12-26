@@ -49,7 +49,7 @@ run() {
     REPOSITORY_URL=https://github.com/OmniTrustILM/example-connector VISIBILITY=internal \
     NOTES_FILE="$tmp/notes.md" OUT="$tmp/out/manifest.yaml" TIMEOUT_MINUTES="$timeout" \
     RETRY_INTERVAL=0 DOCKER_CONFIG_FILE="${DOCKER_CONFIG_FILE:-$tmp/none.json}" \
-    CHART_REPOSITORY="${CHART_REPOSITORY:-}" bash "$build" >"$tmp/log" 2>&1
+    CHART_REPOSITORY="${CHART_REPOSITORY:-}" INSTALLERS_FILE="${INSTALLERS_FILE:-}" bash "$build" >"$tmp/log" 2>&1
   rc=$?
   set -e
   calls=$(wc -l < "$tmp/docker.log" | tr -d ' ')
@@ -62,8 +62,8 @@ for want in "release-manifest --ref v1.2.0 --repository https://github.com/OmniT
   "$tmp/source:/repo:ro" "--user $(id -u):$(id -g)"; do
   if [[ "$args" == *"$want"* ]]; then pass "passes '$want'"; else flunk "missing '$want' in: $args"; fi
 done
-if [[ "$args" != *"--chart-repository"* && "$args" != *"/tmp/.docker/config.json"* ]]; then
-  pass "no chart repository or Docker config unless given"
+if [[ "$args" != *"--chart-repository"* && "$args" != *"/tmp/.docker/config.json"* && "$args" != *"installers"* ]]; then
+  pass "no chart repository, Docker config or installers file unless given"
 else
   flunk "unexpected optional arguments: $args"
 fi
@@ -75,6 +75,15 @@ if [[ "$args" == *"$tmp/config.json:/tmp/.docker/config.json:ro"* && "$args" == 
   pass "mounts the Docker config and passes the chart repository"
 else
   flunk "optional arguments: $args"
+fi
+
+echo '[]' > "$tmp/installers.json"
+INSTALLERS_FILE="$tmp/installers.json" run 1 0
+args="$(cat "$tmp/docker.log")"
+if [[ "$args" == *"$tmp/installers.json:/installers.json:ro"* && "$args" == *"--installers-file /installers.json --out"* ]]; then
+  pass "mounts and passes the installers file"
+else
+  flunk "installers file: $args"
 fi
 
 run 1 2 2 0
