@@ -38,10 +38,14 @@ installer="${matches[0]}"
 [[ -f SHA256SUMS ]] || fail "release $TAG has no SHA256SUMS"
 tr -d '\r' < SHA256SUMS > "$work/sums"
 sha256sum --check --strict --quiet "$work/sums" || fail "the files of release $TAG do not match its SHA256SUMS"
-sha256="$(sha256sum -- "$installer" | cut -d' ' -f1)"
-grep -qxF "$sha256  $installer" "$work/sums" || fail "SHA256SUMS of release $TAG does not list $installer"
-
 files=(*)
+# A line is the checksum of 64 characters, a space, a space or *, and the name.
+cut -c67- "$work/sums" > "$work/listed"
+for f in "${files[@]}"; do
+  [[ "$f" == SHA256SUMS ]] || grep -qxF -- "$f" "$work/listed" || fail "SHA256SUMS of release $TAG does not list $f"
+done
+sha256="$(sha256sum -- "$installer" | cut -d' ' -f1)"
+
 sha256sum -- "${files[@]}" | sort > "$work/local"
 if digest="$(oras resolve "$ref" 2> "$work/err")"; then
   oras manifest fetch "$repository@$digest" > "$work/manifest"

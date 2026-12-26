@@ -115,6 +115,16 @@ else
   flunk "rerun: rc=$rc"
 fi
 
+(cd "$tmp/assets" && sha256sum --binary example-1.2.0.msi Install.ps1 | awk '{print toupper($1) " " $2}' > "$tmp/sums")
+cp "$tmp/assets/SHA256SUMS" "$tmp/sums.text"
+mv "$tmp/sums" "$tmp/assets/SHA256SUMS"
+rm "$tmp/state/manifest"
+run
+if [[ "$rc" -eq 0 && "$(jq -r '.[0].sha256' "$tmp/installers.json")" == "$sum" ]]; then pass "accepts upper case and binary checksum lines"; else flunk "upper case and binary lines: rc=$rc"; fi
+mv "$tmp/sums.text" "$tmp/assets/SHA256SUMS"
+rm "$tmp/state/manifest"
+run
+
 rm "$tmp/state/signed"
 run
 if [[ "$rc" -eq 0 && "$(count 'oras push')" -eq 0 && "$(count 'cosign sign')" -eq 1 ]]; then pass "a rerun adds a missing signature"; else flunk "missing signature: rc=$rc"; fi
@@ -138,7 +148,11 @@ echo extra > "$tmp/assets/unlisted.msi"
 run
 refused "two matching files are refused" "2 files"
 INSTALLER="installer=unlisted.msi" run
-refused "an installer missing from SHA256SUMS is refused" "does not list"
+refused "an installer missing from SHA256SUMS is refused" "does not list unlisted.msi"
+mv "$tmp/assets/unlisted.msi" "$tmp/assets/Unlisted.ps1"
+run
+refused "another file missing from SHA256SUMS is refused" "does not list Unlisted.ps1"
+mv "$tmp/assets/Unlisted.ps1" "$tmp/assets/unlisted.msi"
 INSTALLER="installer=*.exe" run
 refused "no matching file is refused" "0 files"
 rm "$tmp/assets/unlisted.msi" "$tmp/assets/SHA256SUMS"
