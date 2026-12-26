@@ -7,6 +7,11 @@ name: Connector release (reusable)
 # opens a pull request in the catalog with the manifest and the regenerated
 # index. A rerun for the same release opens no second pull request.
 #
+# A connector that ships an installer, for example an MSI, sets installer and
+# installer-repository, and calls this workflow after the job that uploads the
+# files and SHA256SUMS to the release. The files are published as one signed OCI
+# artifact, and the manifest carries the address and sha256 of the installer.
+#
 # Caller, in the connector repository's .github/workflows/connector-release.yml:
 #
 #   name: Connector release
@@ -65,6 +70,21 @@ on:
         required: false
         type: string
         default: ""
+      installer:
+        description: "Installer in the release, as <name in connector.yaml>=<file pattern>, for example installer=*.msi"
+        required: false
+        type: string
+        default: ""
+      installer-signed:
+        description: "Whether the installer carries a valid code signature"
+        required: false
+        type: boolean
+        default: false
+      installer-repository:
+        description: "Repository path in the registry for the installer, for example ilm-private/example-connector"
+        required: false
+        type: string
+        default: ""
     secrets:
       CATALOG_APP_ID:
         required: true
@@ -73,6 +93,11 @@ on:
       CONTAINER_REGISTRY_USERNAME:
         required: false
       CONTAINER_REGISTRY_PASSWORD:
+        required: false
+      COSIGN_PRIVATE_KEY:
+        description: "Signs the installer; needed only with installer"
+        required: false
+      COSIGN_PASSWORD:
         required: false
 
 permissions:
@@ -142,6 +167,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/notes.md"
 
+      - name: Install ORAS
+        if: inputs.installer != ''
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        with:
+          version: 1.4.0
+
+      - name: Install Cosign
+        if: inputs.installer != ''
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Publish the installer
+        if: inputs.installer != ''
+        env:
+          INSTALLER: ${{ inputs.installer }}
+          INSTALLER_SIGNED: ${{ inputs.installer-signed }}
+          INSTALLER_REPOSITORY: ${{ inputs.installer-repository }}
+          REGISTRY: hub.omnitrustregistry.com
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+          OUT: ${{ runner.temp }}/installers.json
+        run: bash tooling/.github/scripts/connector-release/publish-installer.sh
+
       - name: Build the release manifest
         env:
           IMAGE: ${{ env.CHECK_IMAGE }}
@@ -150,6 +198,7 @@ jobs:
           OUT: ${{ runner.temp }}/manifest/manifest.yaml
           TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
           CHART_REPOSITORY: ${{ inputs.chart-repository }}
+          INSTALLERS_FILE: ${{ inputs.installer != '' && format('{0}/installers.json', runner.temp) || '' }}
         run: bash tooling/.github/scripts/connector-release/build-manifest.sh
 
       - name: Mint a token for the catalog

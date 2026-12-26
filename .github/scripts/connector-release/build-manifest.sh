@@ -9,6 +9,7 @@
 #        the source repository), TAG, REPOSITORY_URL, VISIBILITY, NOTES_FILE,
 #        OUT (manifest path, in a directory of its own: the container may
 #        write there), TIMEOUT_MINUTES, CHART_REPOSITORY (optional),
+#        INSTALLERS_FILE (optional, the released installers),
 #        RETRY_INTERVAL (optional, default 30), DOCKER_CONFIG_FILE (optional,
 #        default ~/.docker/config.json, mounted read-only when it exists)
 set -euo pipefail
@@ -31,10 +32,16 @@ run=(docker run --rm --user "$(id -u):$(id -g)"
 if [[ -f "$docker_config" ]]; then
   run+=(-v "$docker_config:/tmp/.docker/config.json:ro")
 fi
+if [[ -n "${INSTALLERS_FILE:-}" ]]; then
+  run+=(-v "$(cd "$(dirname "$INSTALLERS_FILE")" && pwd)/$(basename "$INSTALLERS_FILE"):/installers.json:ro")
+fi
 run+=("$IMAGE" release-manifest --ref "$TAG" --repository "$REPOSITORY_URL"
   --visibility "$VISIBILITY" --notes-file /notes.md)
 if [[ -n "${CHART_REPOSITORY:-}" ]]; then
   run+=(--chart-repository "$CHART_REPOSITORY")
+fi
+if [[ -n "${INSTALLERS_FILE:-}" ]]; then
+  run+=(--installers-file /installers.json)
 fi
 run+=(--out "/out/$out_name" /repo)
 
