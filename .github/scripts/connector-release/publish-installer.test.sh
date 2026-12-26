@@ -85,10 +85,14 @@ run() {
   rc=$?
   set -e
 }
-count() { grep -c "^$1" "$tmp/state/log" || true; }
+count() {
+  local call="$1"
+  grep -c "^$call" "$tmp/state/log" || true
+}
 # refused <name> <message>: the last run failed with message and pushed nothing.
 refused() {
-  if [[ "$rc" -eq 1 && "$(count 'oras push')" -eq 0 && ! -f "$tmp/installers.json" ]] && grep -q "$2" "$tmp/log"; then pass "$1"; else flunk "$1: rc=$rc"; fi
+  local name="$1" message="$2"
+  if [[ "$rc" -eq 1 && "$(count 'oras push')" -eq 0 && ! -f "$tmp/installers.json" ]] && grep -q "$message" "$tmp/log"; then pass "$name"; else flunk "$name: rc=$rc"; fi
 }
 
 assets one
