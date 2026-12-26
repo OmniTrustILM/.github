@@ -24,6 +24,7 @@ sets:
       - ip-discovery-provider
       - keystore-entity-provider
       - mrtd-sod-formatting-connector
+      - ms-adcs-ng-connector
       - otpki-connector
       - pkcs11-cryptography-provider
       - pyadcs-connector
