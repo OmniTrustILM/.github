@@ -13,10 +13,17 @@ sets:
       - acme-connector
       - ades-formatting-connector
       - common-credential-provider
+      - cryptosense-discovery-provider
       - digicert-connector
       - dlm-connector
       - ejbca-ng-connector
+      - email-notification-provider
       - ip-discovery-provider
+      - keystore-entity-provider
       - mrtd-sod-formatting-connector
       - otpki-connector
       - pkcs11-cryptography-provider
+      - software-cryptography-provider
+      - timestamp-formatting-connector
+      - webhook-notification-provider
+      - x509-compliance-provider
