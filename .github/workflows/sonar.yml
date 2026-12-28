@@ -1,9 +1,10 @@
 name: Sonar (reusable)
 
 # Sonar analysis of the default branch and of pull requests, forks included. The
-# workflow runs nothing of the analysed code itself; it only reads it. C# is the
-# exception, because the compiler analyses it: that code is built, on Linux in a
-# container without secrets.
+# workflow only reads a fork's code and runs nothing of it. C# is the exception,
+# because the compiler analyses it: that code is built, on Linux in a container
+# without secrets. SonarCloud's analysis of dependencies is off for forks; for
+# the repository's own code the project's setting decides.
 #
 # Caller, in the repository's .github/workflows/sonar.yml:
 #
