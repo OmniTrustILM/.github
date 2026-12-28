@@ -6,6 +6,7 @@ name: Sonar (reusable)
 # Caller, in the repository's .github/workflows/sonar.yml:
 #
 #   name: Sonar
+#   run-name: "Sonar: ${{ github.event.workflow_run.head_branch }}, ${{ github.event.workflow_run.display_title }}"
 #   on:
 #     workflow_run:
 #       workflows: ["Check PR"] # each workflow that hands over files
@@ -72,6 +73,7 @@ jobs:
       actions: read
       contents: read
       pull-requests: read
+      statuses: write
     outputs:
       trusted: ${{ steps.decide.outputs.trusted }}
       event: ${{ steps.decide.outputs.event }}
@@ -113,18 +115,32 @@ jobs:
           SONAR_SCANNER: cli
         run: bash "$RUNNER_TEMP/sonar/scripts/decide.sh"
 
+      # Without this status, a pull request looks finished while it is analysed.
+      - name: Show that the analysis is running
+        if: steps.decide.outputs.decision == 'analyse'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SONAR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          SONAR_DECISION: ${{ steps.decide.outputs.decision }}
+          SONAR_REASON: ${{ steps.decide.outputs.reason }}
+          SONAR_ANALYZE_RESULT: running
+          SONAR_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash "$RUNNER_TEMP/sonar/scripts/report-status.sh"
+
   analyze:
     name: Analyze
     needs: decide
     if: needs.decide.outputs.decision == 'analyse'
     runs-on: ubuntu-latest
     # The limits of the steps add up to less than this one: a step that runs
-    # out of time fails the analysis, while a job that does is cancelled and
-    # reports no status.
+    # out of time fails the analysis, while a job that does ends as cancelled.
     timeout-minutes: 45
     permissions:
       actions: read
       contents: read
+    outputs:
+      url: ${{ steps.settings.outputs.url }}
     # Of the analyses that wait in a group, GitHub keeps only the one that came
     # last. decide is outside the group, so it turns an outdated commit away
     # before that commit can push out the current one.
@@ -208,6 +224,7 @@ jobs:
         run: bash "$RUNNER_TEMP/sonar/scripts/prepare-tree.sh"
 
       - name: Write the scanner settings
+        id: settings
         timeout-minutes: 1
         env:
           SONAR_TREE: ${{ github.workspace }}
@@ -240,7 +257,7 @@ jobs:
   report:
     name: Report
     needs: [decide, analyze]
-    if: ${{ !cancelled() && needs.decide.result == 'success' }}
+    if: ${{ always() && needs.decide.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -268,5 +285,6 @@ jobs:
           SONAR_DECISION: ${{ needs.decide.outputs.decision }}
           SONAR_REASON: ${{ needs.decide.outputs.reason }}
           SONAR_ANALYZE_RESULT: ${{ needs.analyze.result }}
+          SONAR_ANALYSIS_URL: ${{ needs.analyze.outputs.url }}
           SONAR_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: bash "$RUNNER_TEMP/sonar/scripts/report-status.sh"

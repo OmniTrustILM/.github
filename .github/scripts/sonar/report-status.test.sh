@@ -62,8 +62,9 @@ row() {
 # -- The status of every decision --------------------------------------------
 row analyse ok success "success|Analysed"
 row analyse ok failure "failure|The analysis failed or the quality gate did not pass"
-row analyse ok cancelled ""
-row analyse ok skipped ""
+row analyse ok running "pending|The analysis is running"
+row analyse ok cancelled "error|The analysis was cancelled"
+row analyse ok skipped "error|The analysis was cancelled"
 row analyse "" success "success|Analysed"
 
 row unsupported fork-needs-build skipped \
@@ -83,7 +84,7 @@ row skip no-inputs success ""
 row "" "" "" ""
 row "" ok success ""
 
-eq "each of the 6 descriptions has at most 140 characters, GitHub's limit" 6 \
+eq "each of the 8 descriptions has at most 140 characters, GitHub's limit" 8 \
   "$(($(grep -E '^description=.{1,140}$' "$tmp/all" | sort -u | wc -l)))"
 
 # -- The call and the log ----------------------------------------------------
@@ -103,6 +104,20 @@ eq "the whole request, sent once" "0 $request" "$rc $(< "$tmp/calls")"
 eq "the log says which status was set, and nothing of GitHub's answer" \
   "Commit status set on 0123456789abcdef0123456789abcdef01234567: success, Analysed" "$(< "$tmp/log")"
 
+# links_to <case> <address of the analysis> <expected target>
+links_to() {
+  SONAR_ANALYSIS_URL="$2" run main
+  eq "$1" "0 target_url=$3" "$rc $(grep '^target_url=' "$tmp/calls")"
+}
+analysis="https://sonarcloud.io/dashboard?id=Example_my.widget%3Ax&pullRequest=7"
+links_to "the status links to the analysis" "$analysis" "$analysis"
+SONAR_ANALYZE_RESULT=failure links_to "to the run when it failed, because there may be no analysis" "$analysis" "$url"
+links_to "to the run when there is no analysis" "" "$url"
+for other in "http://sonarcloud.io/dashboard?id=x" "https://example.com/dashboard?id=x" "$analysis x" \
+  "$analysis"$'\n'"x" "https://sonarcloud.io/dashboard?id=<x>"; do
+  links_to "to the run when the address is not one of an analysis: ${other@Q}" "$other" "$url"
+done
+
 SONAR_DECISION=skip SONAR_REASON=no-inputs SONAR_ANALYZE_RESULT=skipped run main
 eq "the log says that no status was needed, and why" \
   "No commit status needed: decision skip, reason no-inputs, analysis skipped" "$(< "$tmp/log")"
@@ -118,7 +133,7 @@ eq "GitHub does not answer: exit 1" \
 # -- Unknown words -----------------------------------------------------------
 decisions="the decision must be analyse, skip, unsupported, refuse or empty"
 reasons="the reason of refuse must be too-many-inputs, inputs-too-large or unusual-base-branch"
-results="the result of the analysis must be success, failure, cancelled or skipped"
+results="the result of the analysis must be running, success, failure, cancelled or skipped"
 
 SONAR_DECISION=analyze run main
 refused "an unknown decision" "$decisions, got analyze"

@@ -84,7 +84,7 @@ workflow_checks() {
 
   check "permissions of decide" '
     .jobs.decide.permissions
-    | select(. != {"actions": "read", "contents": "read", "pull-requests": "read"})'
+    | select(. != {"actions": "read", "contents": "read", "pull-requests": "read", "statuses": "write"})'
 
   check "permissions of analyze" '
     .jobs.analyze.permissions | select(. != {"actions": "read", "contents": "read"})'
@@ -104,6 +104,22 @@ workflow_checks() {
      | select(.run == "bash \"$RUNNER_TEMP/sonar/scripts/decide.sh\"") | .env.SONAR_SCANNER]
     | select(. != ["cli"])'
 
+  check "decide shows that the analysis is running, and only then" '
+    [.jobs.decide.steps[]?
+     | select(.run == "bash \"$RUNNER_TEMP/sonar/scripts/report-status.sh\"")
+     | [.if, .env.SONAR_ANALYZE_RESULT, .["continue-on-error"]]]
+    | select(. != [["steps.decide.outputs.decision == '\''analyse'\''", "running", true]])'
+
+  check "report gets the address of the analysis from the settings, not from the scan" '
+    [([.jobs.analyze.steps[]? | select(.id == "settings") | .run] | first),
+     .jobs.analyze.outputs,
+     ([.jobs.report.steps[]? | .env.SONAR_ANALYSIS_URL | values] | first)]
+    | select(. != ["bash \"$RUNNER_TEMP/sonar/scripts/write-settings.sh\"",
+        {"url": "${{ steps.settings.outputs.url }}"}, "${{ needs.analyze.outputs.url }}"])'
+
+  check "report also runs after a cancelled analysis" '
+    .jobs.report.if | select(. != "${{ always() && needs.decide.result == '\''success'\'' }}")'
+
   check "analyze runs on ubuntu-latest" '
     .jobs.analyze["runs-on"] | select(. != "ubuntu-latest")'
 
@@ -119,8 +135,8 @@ workflow_checks() {
     | [.needs, .if]
     | select(. != ["decide", "needs.decide.outputs.decision == '\''analyse'\''"])'
 
-  # A step over its limit fails the job, which is reported; a job over its own is cancelled and reports
-  # nothing. The runner sets no limit for a number below 1.
+  # A step over its limit fails the job, and the status says so; a job over its own ends as cancelled.
+  # The runner sets no limit for a number below 1.
   check "every step of analyze has a limit, and all end before the job" '
     def limit: .["timeout-minutes"] | numbers | select(. >= 1);
     (.jobs.analyze.steps // []) as $steps
@@ -202,12 +218,12 @@ workflow_checks() {
     | [.jobs.analyze.steps[]? | select(uses("actions/download-artifact@")) | .with.path]
     | select(. == [] or any(.[]; . != $folders.SONAR_INPUTS))'
 
-  check "report reads only results, decision and reason of other jobs" '
+  check "report reads only results, decision, reason and the address of the analysis" '
     .jobs.report
     | if . == null then "no job report"
       else .. | strings
         | select(
-            gsub("\\bneeds\\.(decide\\.(result|outputs\\.(decision|reason))|analyze\\.result)(?![\\w.\\[-])"; "")
+            gsub("\\bneeds\\.(decide\\.(result|outputs\\.(decision|reason))|analyze\\.(result|outputs\\.url))(?![\\w.\\[-])"; "")
             | test("\\bneeds\\b"; "i"))
       end'
 }
