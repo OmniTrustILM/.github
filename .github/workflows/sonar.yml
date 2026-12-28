@@ -1,0 +1,272 @@
+name: Sonar (reusable)
+
+# Sonar analysis of the default branch and of pull requests, forks included. The
+# workflow runs nothing of the analysed code itself; it only reads it.
+#
+# Caller, in the repository's .github/workflows/sonar.yml:
+#
+#   name: Sonar
+#   on:
+#     workflow_run:
+#       workflows: ["Check PR"] # each workflow that hands over files
+#       types: [completed]
+#   permissions: {}
+#   jobs:
+#     sonar:
+#       uses: OmniTrustILM/.github/.github/workflows/sonar.yml@main
+#       permissions:
+#         actions: read # download the handed-over files
+#         contents: read
+#         pull-requests: read # find the pull request
+#         statuses: write # report the result on the commit
+#       secrets:
+#         SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+#
+# Handoff, the last step of each job that writes files for the analysis:
+#
+#   - name: Hand over the analysis inputs
+#     uses: OmniTrustILM/.github/.github/actions/sonar-inputs@main
+#     with:
+#       paths: |
+#         coverage.out
+#         lint-report.xml
+#
+# Inputs, added to the caller under `with:` where the defaults do not fit:
+#
+#   java-version: "21" # Java code
+#   organization: my-organization # a project outside the default organization
+
+on:
+  workflow_call:
+    inputs:
+      java-version:
+        description: "JDK of the project, for Java code; empty installs none"
+        required: false
+        type: string
+        default: ""
+      organization:
+        description: "SonarCloud organization"
+        required: false
+        type: string
+        default: ilm
+    secrets:
+      SONAR_TOKEN:
+        description: "SonarCloud token that may analyse the project"
+        required: true
+
+permissions: {}
+
+jobs:
+  decide:
+    name: Decide
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.id != null &&
+      (github.event.workflow_run.event == 'pull_request' ||
+       (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+        github.event.workflow_run.head_repository.id == github.event.repository.id))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      trusted: ${{ steps.decide.outputs.trusted }}
+      event: ${{ steps.decide.outputs.event }}
+      pr_number: ${{ steps.decide.outputs.pr_number }}
+      pr_base: ${{ steps.decide.outputs.pr_base }}
+      pr_branch: ${{ steps.decide.outputs.pr_branch }}
+      reason: ${{ steps.decide.outputs.reason }}
+      decision: ${{ steps.decide.outputs.decision }}
+    steps:
+      # The scripts come from the commit of this workflow. The detour through
+      # JSON is for actionlint, which does not know these two job properties.
+      - name: Fetch the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: tooling
+          sparse-checkout: .github/scripts/sonar
+          persist-credentials: false
+
+      - name: Move the scripts out of the workspace
+        run: |
+          mkdir -p "$RUNNER_TEMP/sonar"
+          mv "$GITHUB_WORKSPACE/tooling/.github/scripts/sonar" "$RUNNER_TEMP/sonar/scripts"
+          rm -rf "$GITHUB_WORKSPACE/tooling"
+
+      - name: Decide what to do with the commit
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SONAR_EVENT: ${{ github.event.workflow_run.event }}
+          SONAR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          SONAR_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SONAR_HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          SONAR_HEAD_REPO_ID: ${{ github.event.workflow_run.head_repository.id }}
+          SONAR_BASE_REPO_ID: ${{ github.event.repository.id }}
+          SONAR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SONAR_RUN_ID: ${{ github.event.workflow_run.id }}
+          SONAR_SCANNER: cli
+        run: bash "$RUNNER_TEMP/sonar/scripts/decide.sh"
+
+  analyze:
+    name: Analyze
+    needs: decide
+    if: needs.decide.outputs.decision == 'analyse'
+    runs-on: ubuntu-latest
+    # The limits of the steps add up to less than this one: a step that runs
+    # out of time fails the analysis, while a job that does is cancelled and
+    # reports no status.
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+    # Of the analyses that wait in a group, GitHub keeps only the one that came
+    # last. decide is outside the group, so it turns an outdated commit away
+    # before that commit can push out the current one.
+    concurrency:
+      group: sonar-${{ needs.decide.outputs.event }}-${{ needs.decide.outputs.pr_number }}
+      cancel-in-progress: false
+    # No script starts in the workspace, which holds the analysed tree.
+    defaults:
+      run:
+        shell: bash
+        working-directory: ..
+    steps:
+      - name: Fetch the scripts
+        timeout-minutes: 1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: tooling
+          sparse-checkout: .github/scripts/sonar
+          persist-credentials: false
+
+      - name: Move the scripts out of the workspace
+        timeout-minutes: 1
+        run: |
+          mkdir -p "$RUNNER_TEMP/sonar"
+          mv "$GITHUB_WORKSPACE/tooling/.github/scripts/sonar" "$RUNNER_TEMP/sonar/scripts"
+          rm -rf "$GITHUB_WORKSPACE/tooling"
+
+      # Every tool is installed before the first file of a pull request arrives.
+      - name: Install the scanner
+        timeout-minutes: 3
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        with:
+          args: --version
+
+      - name: Store the path of the scanner
+        timeout-minutes: 1
+        id: scanner
+        run: |
+          scanner="$(command -v sonar-scanner)"
+          echo "path=$scanner" >> "$GITHUB_OUTPUT"
+
+      - name: Install the JDK
+        timeout-minutes: 3
+        id: jdk
+        if: inputs.java-version != ''
+        uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java-version }}
+
+      - name: Download the handed-over files
+        timeout-minutes: 3
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: sonar-input*
+          path: ${{ runner.temp }}/sonar/inputs
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Check out the analysed commit
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+          lfs: false
+          # The commit may come from a fork. The tree is data: nothing in it is
+          # run or found on a search path.
+          allow-unsafe-pr-checkout: true # zizmor: ignore[unsafe-checkout]
+
+      - name: Prepare the tree
+        timeout-minutes: 5
+        env:
+          SONAR_TREE: ${{ github.workspace }}
+          SONAR_INPUTS: ${{ runner.temp }}/sonar/inputs
+          SONAR_TRUSTED: ${{ needs.decide.outputs.trusted }}
+        run: bash "$RUNNER_TEMP/sonar/scripts/prepare-tree.sh"
+
+      - name: Write the scanner settings
+        timeout-minutes: 1
+        env:
+          SONAR_TREE: ${{ github.workspace }}
+          SONAR_SETTINGS_FILE: ${{ runner.temp }}/sonar/settings/sonar-project.properties
+          SONAR_WORK_DIR: ${{ runner.temp }}/sonar/work
+          SONAR_TRUSTED: ${{ needs.decide.outputs.trusted }}
+          SONAR_EVENT: ${{ needs.decide.outputs.event }}
+          SONAR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          SONAR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SONAR_PR_NUMBER: ${{ needs.decide.outputs.pr_number }}
+          SONAR_PR_BRANCH: ${{ needs.decide.outputs.pr_branch }}
+          SONAR_PR_BASE: ${{ needs.decide.outputs.pr_base }}
+          SONAR_ORGANIZATION: ${{ inputs.organization }}
+          SONAR_JDK_HOME: ${{ steps.jdk.outputs.path }}
+        run: bash "$RUNNER_TEMP/sonar/scripts/write-settings.sh"
+
+      - name: Scan
+        timeout-minutes: 20
+        env:
+          SONAR_SCANNER_BIN: ${{ steps.scanner.outputs.path }}
+          SONAR_SETTINGS_FILE: ${{ runner.temp }}/sonar/settings/sonar-project.properties
+          SONAR_TREE: ${{ github.workspace }}
+          SONAR_CWD: ${{ runner.temp }}/sonar/cwd
+          SONAR_TRUSTED: ${{ needs.decide.outputs.trusted }}
+          SONAR_FORK_PATH: ${{ runner.temp }}/sonar/bin
+          SONAR_FORK_HOME: ${{ runner.temp }}/sonar/home
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: bash "$RUNNER_TEMP/sonar/scripts/run-scanner.sh"
+
+  report:
+    name: Report
+    needs: [decide, analyze]
+    if: ${{ !cancelled() && needs.decide.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Fetch the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: tooling
+          sparse-checkout: .github/scripts/sonar
+          persist-credentials: false
+
+      - name: Move the scripts out of the workspace
+        run: |
+          mkdir -p "$RUNNER_TEMP/sonar"
+          mv "$GITHUB_WORKSPACE/tooling/.github/scripts/sonar" "$RUNNER_TEMP/sonar/scripts"
+          rm -rf "$GITHUB_WORKSPACE/tooling"
+
+      - name: Set the commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SONAR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          SONAR_DECISION: ${{ needs.decide.outputs.decision }}
+          SONAR_REASON: ${{ needs.decide.outputs.reason }}
+          SONAR_ANALYZE_RESULT: ${{ needs.analyze.result }}
+          SONAR_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash "$RUNNER_TEMP/sonar/scripts/report-status.sh"

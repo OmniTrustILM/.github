@@ -28,7 +28,7 @@ This is the **OmniTrustILM `.github` repository** — the organization-wide defa
 - `config/` — files consumed HERE or by external automation (triage rules; `repo-domains.yml`, consumed by the repo-template-sync workflow to render per-repo CODEOWNERS; and `template-sets.yml`, which lists the repos that receive each `templates/sets/<set>/` directory)
 - `.github/workflows/` — GitHub Actions workflows that run in THIS repo (required path)
 - `.github/actions/` — composite actions consumed by caller workflows in other org repos (and by this repo's own reusable container workflows); each action is a directory with `action.yml` + its shell script
-- `.github/scripts/` — bash scripts called by workflows in this repo (label-sync, project-health-report, release-yml-sync, repo-template-sync)
+- `.github/scripts/` — bash scripts called by workflows in this repo (label-sync, project-health-report, release-yml-sync, repo-template-sync, sonar)
 - `.github/ISSUE_TEMPLATE/` — issue forms (required path)
 - `.claude/skills/` — org-wide Claude Code skills: three for managing Project #5 (`create-issue`, `project-triage`, `epic-breakdown`) plus `pr-hygiene`, which reviews a code diff and touches no issues or project fields. Tracked and reviewed here; each skill's `cache/` contents are gitignored (only `cache/.gitignore` is committed). See [`.claude/skills/README.md`](.claude/skills/README.md). The local superpowers planning workspace under `docs/superpowers/` is gitignored and never committed.
 
@@ -88,6 +88,8 @@ Reusable workflows (called by other org repos' caller workflows):
 
 - **Connector release** (`.github/workflows/connector-release.yml`) — called by a connector repository on `release: published` and on dispatch with a `tag`; the caller example is in the workflow's header. It checks out its scripts (`.github/scripts/connector-release/`, each with a `*.test.sh` suite) from this repository at `main`. A repository that is not public may target `catalog: public` only when the public catalog's `consent.yaml` lists it. It retries `release-manifest` while the artifacts or signatures are missing (exit code 2) up to `timeout-minutes`, then opens one pull request per release in `OmniTrustILM/connector-catalog` or `connector-catalog-private` as the `ilm-catalog-publisher` app (`CATALOG_APP_ID` / `CATALOG_APP_PRIVATE_KEY`); a rerun opens none, and a release already merged with other content fails. With `installer`, it first publishes the release files, checked against `SHA256SUMS`, as one signed OCI artifact in `installer-repository` and records the blob address of the installer; the caller then runs it after its build job, not on the release event.
 
+- **Sonar** (`.github/workflows/sonar.yml`) — called by a repository on `workflow_run`, after its CI; the caller and handoff examples are in the workflow's header. Analyses `main` and pull requests, forks included, with SonarCloud and reports the commit status `SonarQube Analysis`. The analysed tree and the files the CI hands over with the `sonar-inputs` action are data: the workflow runs nothing in them itself. The settings come from the repository's `sonar-project.properties`, for a fork from the default branch; the workflow's own settings win. Its scripts (`.github/scripts/sonar/`, with `*.test.sh` suites) come from the workflow's own commit, and `workflow-rules.test.sh` there checks the workflow file itself.
+
 ### Composite actions (consumed by caller workflows in target repos)
 
 Each action lives under `.github/actions/<name>/` (directory containing `action.yml` + its shell script). Target repos invoke them via caller workflows deployed by Repo Template Sync. Pinned to moving tags `issue-automation-v1` and `release-automation-v1`.
@@ -107,6 +109,10 @@ Internal to this repo's reusable container workflows (not distributed to target 
 
 - **resolve-trivy-config** — picks which Trivy config the scan gate enforces: the bundled org default, or a repo override when `allow-trivy-config-override` is `true`. Bundles the default policy at `resolve-trivy-config/trivy.yaml`; under the default it also neutralizes any repo-local `.trivyignore`. Also outputs `gate-mode` from the ref (`enforce` for tag builds and unrecognized refs, `warn` for branch and pull request builds). Has a `resolve.test.sh` suite run by the Action tests workflow.
 - **trivy-gate-verdict** — runs after the gate step: lists its findings in the job summary and their counts in the log, then in warn mode warns on vulnerabilities and fails on any other finding. In enforce mode it only reports, because the gate step's own exit code decides; when that step failed, it adds one error annotation with the counts. With that permission it also publishes its verdict as a check run named after the gate, through `gh api`, on the pull request's head when that was scanned or else the checked-out commit; a rescan replaces it under the same name. Without the permission, or on a fork, it notes the skip and carries on; any other API failure adds a warning annotation with the HTTP status or exit code. Never reads a secret's matched text, and keeps report values out of the log and inside code spans in the summary, so report content cannot inject workflow commands or markdown. Has a `verdict.test.sh` suite run by the Action tests workflow.
+
+Called directly from the CI workflow of a repository that uses the Sonar workflow (pinned `@main`):
+
+- **sonar-inputs** — hands over the files the analysis needs, such as coverage and lint reports, as an artifact named `sonar-input*` that keeps their repository paths. Every pattern in `paths` must match a file. Has a `collect.test.sh` suite run by the Action tests workflow.
 
 ## External References
 

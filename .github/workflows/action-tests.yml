@@ -19,6 +19,7 @@ on:
       - "config/**"
       - "templates/**"
       - ".github/workflows/action-tests.yml"
+      - ".github/workflows/sonar.yml"
   pull_request:
     paths:
       - ".github/actions/**"
@@ -27,6 +28,7 @@ on:
       - "config/**"
       - "templates/**"
       - ".github/workflows/action-tests.yml"
+      - ".github/workflows/sonar.yml"
 
 permissions:
   contents: read

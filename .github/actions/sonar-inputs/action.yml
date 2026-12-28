@@ -1,0 +1,37 @@
+name: Sonar inputs
+description: >-
+  Hand over the files the Sonar workflow needs for its analysis, such as
+  coverage and lint reports. They are uploaded as one artifact and keep their
+  paths in the repository.
+
+inputs:
+  paths:
+    description: >-
+      File patterns relative to the repository root, one per line. Each must
+      match at least one file. Hidden files are not handed over.
+    required: true
+  name:
+    description: >-
+      Name of the artifact; it must start with 'sonar-input'. Only needed when
+      several jobs of a run hand over files, one name per job.
+    required: false
+    default: sonar-input
+
+runs:
+  using: composite
+  steps:
+    - name: Collect the paths
+      id: collect
+      shell: bash
+      env:
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_NAME: ${{ inputs.name }}
+      run: bash "$GITHUB_ACTION_PATH/collect.sh"
+
+    - name: Upload the files
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ steps.collect.outputs.paths }}
+        retention-days: 1
+        if-no-files-found: error

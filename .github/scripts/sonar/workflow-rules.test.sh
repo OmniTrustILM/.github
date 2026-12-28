@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+# Tests the fixed rules of the reusable Sonar workflow and of the sonar-inputs
+# action. Every rule is a jq filter that prints whatever breaks it.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "$here/../../.." && pwd)"
+
+command -v yq >/dev/null 2>&1 || { echo "yq required for these tests" >&2; exit 1; }
+command -v jq >/dev/null 2>&1 || { echo "jq required for these tests" >&2; exit 1; }
+
+fail=0
+
+pass() { echo "ok   $1"; }
+flunk() { echo "FAIL $1"; fail=1; }
+
+# load <path>: sets file, label and json for the checks that follow.
+load() {
+  file="$root/$1"
+  label="${1##*/}"
+  [[ -f "$file" ]] || { flunk "$1 exists"; return 1; }
+  if ! json="$(yq -o=json '.' "$file")" ||
+    ! jq -es 'length == 1 and (.[0] | type == "object")' <<<"$json" >/dev/null; then
+    flunk "$1 is a YAML mapping"; return 1
+  fi
+}
+
+defs='
+def values_of(key): [.. | objects | select(has(key)) | .[key]];
+def uses(prefix): (.uses // "") | ascii_downcase | startswith(prefix);
+def title: .name // .uses // .run;
+'
+
+# check <case> <filter>: no output passes; output or a jq error fails.
+check() {
+  local out
+  if out="$(jq -c "$defs $2" <<<"$json" 2>&1)" && [[ -z "$out" ]]; then
+    pass "$label: $1"
+  else
+    flunk "$label: $1: ${out//$'\n'/ }"
+  fi
+}
+
+common_checks() {
+  local out rc
+
+  check "no expression inside run" '
+    values_of("run") | map(strings)
+    | if . == [] then "no run text" else .[] | select(contains("${{")) end'
+
+  check "every uses is pinned to a commit and not local" '
+    values_of("uses")
+    | if . == [] then "no uses"
+      else .[] | select((test("@[0-9a-f]{40}\\z") | not) or startswith("./")) end'
+
+  check "no cache action" '
+    values_of("uses")
+    | if . == [] then "no uses" else .[] | select(ascii_downcase | startswith("actions/cache")) end'
+
+  # Reads the raw file, so that comments count too.
+  rc=0
+  out="$(grep -nE 'secrets: *inherit' "$file" 2>&1)" || rc=$?
+  if [[ "$rc" -eq 1 ]]; then
+    pass "$label: no inherited secrets"
+  else
+    flunk "$label: no inherited secrets: ${out//$'\n'/ }"
+  fi
+}
+
+workflow_checks() {
+  check "the inputs are java-version and organization" '
+    (.on.workflow_call.inputs // {} | keys) | select(. != ["java-version", "organization"])'
+
+  check "jobs are decide, analyze and report" '
+    (.jobs // {} | keys) | select(. != ["analyze", "decide", "report"])'
+
+  check "every job has a numeric timeout" '
+    .jobs // {}
+    | if . == {} then "no jobs"
+      else to_entries[] | select(.value["timeout-minutes"] | type != "number") | .key end'
+
+  check "no permissions at the top level" '
+    select(.permissions != {}) | .permissions'
+
+  check "permissions of decide" '
+    .jobs.decide.permissions
+    | select(. != {"actions": "read", "contents": "read", "pull-requests": "read"})'
+
+  check "permissions of analyze" '
+    .jobs.analyze.permissions | select(. != {"actions": "read", "contents": "read"})'
+
+  check "permissions of report" '
+    .jobs.report.permissions | select(. != {"statuses": "write"})'
+
+  check "no concurrency on the workflow or on decide" '
+    (select(has("concurrency")) | "on the workflow"),
+    (.jobs.decide
+     | if . == null then "no job decide"
+       elif has("concurrency") then "on decide"
+       else empty end)'
+
+  check "decide.sh is told the scanner cli" '
+    [.jobs.decide.steps[]?
+     | select(.run == "bash \"$RUNNER_TEMP/sonar/scripts/decide.sh\"") | .env.SONAR_SCANNER]
+    | select(. != ["cli"])'
+
+  check "analyze runs on ubuntu-latest" '
+    .jobs.analyze["runs-on"] | select(. != "ubuntu-latest")'
+
+  check "concurrency of analyze" '
+    .jobs.analyze.concurrency
+    | select(. != {
+        "group": "sonar-${{ needs.decide.outputs.event }}-${{ needs.decide.outputs.pr_number }}",
+        "cancel-in-progress": false
+      })'
+
+  check "analyze runs only on the decision to analyse" '
+    .jobs.analyze
+    | [.needs, .if]
+    | select(. != ["decide", "needs.decide.outputs.decision == '\''analyse'\''"])'
+
+  # A step over its limit fails the job, which is reported; a job over its own is cancelled and reports
+  # nothing. The runner sets no limit for a number below 1.
+  check "every step of analyze has a limit, and all end before the job" '
+    def limit: .["timeout-minutes"] | numbers | select(. >= 1);
+    (.jobs.analyze.steps // []) as $steps
+    | .jobs.analyze["timeout-minutes"] as $job
+    | ([$steps[] | limit] | add) as $sum
+    | if $steps == [] then "no step in analyze"
+      else ($steps[] | select([limit] == []) | title),
+        ({$sum, $job} | select(($job | type) != "number" or $sum >= $job))
+      end'
+
+  check "only the scan step gets the token" '
+    ([.jobs // {} | to_entries[] | .key as $job | .value.steps[]?
+      | select(.env | objects | has("SONAR_TOKEN"))
+      | [$job, .run // title, .env.SONAR_TOKEN]]
+     | select(. != [[
+         "analyze",
+         "bash \"$RUNNER_TEMP/sonar/scripts/run-scanner.sh\"",
+         "${{ secrets.SONAR_TOKEN }}"
+       ]])
+     | {steps_with_token: .}),
+    ([.. | strings | select(test("\\bsecrets\\b"; "i"))]
+     | select(. != ["${{ secrets.SONAR_TOKEN }}"])
+     | {values_with_secrets: .})'
+
+  # Without an id, no later step can read an output of the scan.
+  check "the scan step has no id" '
+    [.jobs[]?.steps[]? | select(.env | objects | has("SONAR_TOKEN"))]
+    | if . == [] then "no step with SONAR_TOKEN" else .[] | select(has("id")) | title end'
+
+  check "checkouts keep no credentials" '
+    [.jobs[]?.steps[]? | select(uses("actions/checkout@"))]
+    | if . == [] then "no checkout"
+      else .[] | select(.with["persist-credentials"] != false) | title end'
+
+  check "setup actions use no cache" '
+    [.jobs[]?.steps[]? | select(uses("actions/setup-"))]
+    | if . == [] then "no setup action"
+      else .[] | select(.with // {} | has("cache")) | title end'
+
+  # Once a file of a pull request is on the runner, only the scripts run.
+  check "tools are installed before the files of a pull request arrive" '
+    def download: uses("actions/download-artifact@");
+    def checkout_head:
+      uses("actions/checkout@") and .with.ref == "${{ github.event.workflow_run.head_sha }}";
+    def script:
+      (.run // "") | test("\\Abash \"\\$RUNNER_TEMP/sonar/scripts/[a-z-]+\\.sh\"\\z");
+    (.jobs.analyze.steps // [])
+    | [to_entries[] | select(.value | download) | .key] as $downloads
+    | [to_entries[] | select(.value | checkout_head) | .key] as $checkouts
+    | if $downloads == [] then "no download of the handed-over files"
+      elif $checkouts == [] then "no checkout of the analysed commit"
+      else ($downloads + $checkouts | min) as $first
+        | .[$first:][] | select((download or checkout_head or script) | not) | title
+      end'
+
+  check "no script of analyze starts in the workspace" '
+    .jobs.analyze
+    | [.defaults.run["working-directory"], (.steps[]? | .["working-directory"] // empty)]
+    | select(. != [".."])'
+
+  local folders='{
+    "SONAR_TREE": "${{ github.workspace }}",
+    "SONAR_INPUTS": "${{ runner.temp }}/sonar/inputs",
+    "SONAR_SETTINGS_FILE": "${{ runner.temp }}/sonar/settings/sonar-project.properties",
+    "SONAR_WORK_DIR": "${{ runner.temp }}/sonar/work",
+    "SONAR_CWD": "${{ runner.temp }}/sonar/cwd",
+    "SONAR_FORK_PATH": "${{ runner.temp }}/sonar/bin",
+    "SONAR_FORK_HOME": "${{ runner.temp }}/sonar/home"
+  }'
+
+  check "analyze keeps its folders apart" "$folders"' as $folders
+    | [.jobs.analyze.steps[]?.env | objects] as $envs
+    | $folders | to_entries[] | . as $folder
+    | [$envs[] | select(has($folder.key)) | .[$folder.key]]
+    | select(. == [] or any(.[]; . != $folder.value))
+    | {($folder.key): .}'
+
+  check "the files are downloaded into the inputs folder" "$folders"' as $folders
+    | [.jobs.analyze.steps[]? | select(uses("actions/download-artifact@")) | .with.path]
+    | select(. == [] or any(.[]; . != $folders.SONAR_INPUTS))'
+
+  check "report reads only results, decision and reason of other jobs" '
+    .jobs.report
+    | if . == null then "no job report"
+      else .. | strings
+        | select(
+            gsub("\\bneeds\\.(decide\\.(result|outputs\\.(decision|reason))|analyze\\.result)(?![\\w.\\[-])"; "")
+            | test("\\bneeds\\b"; "i"))
+      end'
+}
+
+if load .github/workflows/sonar.yml; then
+  common_checks
+  workflow_checks
+fi
+if load .github/actions/sonar-inputs/action.yml; then
+  common_checks
+fi
+
+if [[ "$fail" -ne 0 ]]; then echo "workflow-rules tests FAILED"; exit 1; fi
+echo "All workflow-rules tests passed."
