@@ -1,12 +1,13 @@
 name: Test charts (reusable)
 
-# Reusable workflow for Helm chart pull request checks: detects the changed
-# charts, checks their version suffix, lints them and optionally runs
-# helm unittest and a chart-testing install on a kind cluster. The caller keeps
-# its own triggers and may add jobs of its own. An image the install needs is
-# built and loaded into the kind cluster through the image input, because a
-# separate caller job cannot share that cluster. For the same reason, services the
-# charts need, such as a database, come from a Compose file of the caller.
+# Reusable workflow for Helm chart pull request checks: detects the changed charts,
+# checks their version suffix, refuses a release version that depends on a
+# development version, lints them and optionally runs helm unittest and a
+# chart-testing install on a kind cluster. The caller keeps its own triggers and may
+# add jobs of its own. An image the install needs is built and loaded into the kind
+# cluster through the image input, because a separate caller job cannot share that
+# cluster. For the same reason, services the charts need, such as a database, come
+# from a Compose file of the caller.
 
 on:
   workflow_call:
@@ -168,6 +169,18 @@ jobs:
             fi
             if [[ $version == 0.0.0 ]]; then
               echo "Chart $CHART has version 0.0.0, which is reserved for the develop tag"
+              exit 1
+            fi
+            files=("${CHART}/Chart.yaml")
+            if [[ -f "${CHART}/Chart.lock" ]]; then
+              files+=("${CHART}/Chart.lock")
+            elif [[ $(yq '.dependencies | length' "${CHART}/Chart.yaml") -gt 0 ]]; then
+              echo "::error::Chart $CHART $version has dependencies but no Chart.lock, which pins their versions"
+              exit 1
+            fi
+            develop=$(yq ea -N '[.dependencies[] | select(.version == "*-develop*" or .version == "0.0.0") | .name + " " + .version] | unique | join(", ")' "${files[@]}")
+            if [[ -n "$develop" ]]; then
+              echo "::error::Chart $CHART $version depends on development versions: $develop"
               exit 1
             fi
           done

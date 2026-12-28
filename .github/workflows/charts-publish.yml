@@ -6,7 +6,11 @@ name: Publish charts (reusable)
 # publishes only release versions. Other changed charts are skipped and listed
 # in the job summary. When the caller names an umbrella chart, a change to any
 # other chart publishes the umbrella too, always last, because it packages copies
-# of them. The caller keeps its own triggers.
+# of them. A tag push fails when a chart it would publish depends on a development
+# version. The caller keeps its own triggers. To publish the umbrella by hand after a
+# chart from another repository changed, the caller adds the workflow_dispatch trigger
+# and passes
+#   publish-umbrella: ${{ github.event_name == 'workflow_dispatch' }}
 
 on:
   workflow_call:
@@ -21,6 +25,11 @@ on:
         required: false
         type: string
         default: ""
+      publish-umbrella:
+        description: "Publish the development version of the umbrella chart, and nothing else, although no chart changed. For a manual run on the default branch, after a chart it takes from the registry changed"
+        required: false
+        type: boolean
+        default: false
       target-branch:
         description: "No longer used: changed charts are found from the commit before the push, or the previous tag; kept so existing callers still work"
         required: false
@@ -85,8 +94,35 @@ jobs:
       - name: Set up chart-testing
         uses: helm/chart-testing-action@720270857a28afd41e2426521a7801db09e9b510 # v2.9.0
 
+      # Another branch would move the 0.0.0 tag to a build that is not on the default branch.
+      - name: Select the umbrella chart
+        if: inputs.publish-umbrella
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          UMBRELLA_CHART: ${{ inputs.umbrella-chart }}
+        run: |
+          umbrella="${UMBRELLA_CHART#./}"; umbrella="${umbrella%/}"
+          if [[ -z "$umbrella" ]]; then
+            echo "::error::publish-umbrella needs umbrella-chart"
+            exit 1
+          fi
+          if [[ ! -f "$umbrella/Chart.yaml" ]]; then
+            echo "::error::The umbrella chart $umbrella has no Chart.yaml"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo "::error::publish-umbrella publishes only from $DEFAULT_BRANCH, not from $GITHUB_REF"
+            exit 1
+          fi
+          {
+            echo "changed=true"
+            echo "umbrella=$umbrella"
+            echo "changed_charts=$umbrella"
+          } >> "$GITHUB_ENV"
+
       - name: Detect changed charts
         id: detect-changes
+        if: ${{ !inputs.publish-umbrella }}
         env:
           PUSH_BEFORE: ${{ github.event.before }}
           UMBRELLA_CHART: ${{ inputs.umbrella-chart }}
@@ -207,6 +243,20 @@ jobs:
               level=notice
               reason="a branch publishes only -develop versions"
             else
+              if [[ $GITHUB_REF_TYPE == tag ]]; then
+                files=("${CHART}/Chart.yaml")
+                if [[ -f "${CHART}/Chart.lock" ]]; then
+                  files+=("${CHART}/Chart.lock")
+                elif [[ $(yq '.dependencies | length' "${CHART}/Chart.yaml") -gt 0 ]]; then
+                  echo "::error::Chart $name $version has dependencies but no Chart.lock, which pins their versions"
+                  exit 1
+                fi
+                develop=$(yq ea -N '[.dependencies[] | select(.version == "*-develop*" or .version == "0.0.0") | .name + " " + .version] | unique | join(", ")' "${files[@]}")
+                if [[ -n "$develop" ]]; then
+                  echo "::error::Chart $name $version depends on development versions: $develop"
+                  exit 1
+                fi
+              fi
               selected+="$CHART"$'\n'
               continue
             fi
