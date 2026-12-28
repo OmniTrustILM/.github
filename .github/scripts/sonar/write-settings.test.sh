@@ -62,9 +62,6 @@ forked="$sha"
 git -C "$tree" update-ref refs/remotes/origin/main "$default"
 git -C "$tree" update-ref refs/remotes/origin/empty "$empty"
 
-# links <case> <expected address, or nothing>: the output of the last run
-links() { eq "$1" "0 ${2:+url=$2}" "$rc $(< "$tmp/output")"; }
-
 # run <name=value|name…> starts the script for a push of $release, with output folders that do not exist yet; an
 # argument changes a variable, or removes it when it has no value. Exit code in $rc, stdout and stderr in log.
 start=(main)
@@ -73,14 +70,13 @@ run() {
   out="$(mktemp -d "$tmp/out.XXXXXX")"
   file="$out/settings/scan.properties"
   : > "$tmp/summary"
-  : > "$tmp/output"
   set +e
   (
     set -e
     unset SONAR_PR_NUMBER SONAR_PR_BRANCH SONAR_PR_BASE SONAR_JDK_HOME
     export SONAR_TREE="$tree" SONAR_SETTINGS_FILE="$file" SONAR_WORK_DIR="$out/work" SONAR_TRUSTED=true \
       SONAR_EVENT=push SONAR_HEAD_SHA="$release" SONAR_DEFAULT_BRANCH=main SONAR_ORGANIZATION=example-org \
-      GITHUB_REPOSITORY=example/widget GITHUB_STEP_SUMMARY="$tmp/summary" GITHUB_OUTPUT="$tmp/output"
+      GITHUB_REPOSITORY=example/widget GITHUB_STEP_SUMMARY="$tmp/summary"
     for change in "$@"; do
       if [[ "$change" == *=* ]]; then export "${change?}"; else unset "$change"; fi
     done
@@ -152,25 +148,6 @@ earlier="$file"
 run SONAR_SETTINGS_FILE="$earlier" SONAR_HEAD_SHA="$first"
 file="$earlier"
 sets "a second run replaces the file" sonar.projectKey sonar.projectKey=first
-
-# -- The address of the analysis ---------------------------------------------
-site="https://sonarcloud.io/dashboard?id="
-run
-links "push: the default branch" "${site}release&branch=main"
-run "${pull[@]}"
-links "own pull request: its number" "${site}release&pullRequest=7"
-run "${fork[@]}"
-links "fork pull request: the project of the default branch" "${site}default-branch&pullRequest=7"
-commit '#sonar.projectKey=a\nsonar.projectKey=b\n sonar.projectKey : my_org:c.d-1 \r\nsonar.projectKeys=e\n'
-run "${pull[@]}" SONAR_HEAD_SHA="$sha"
-links "the last project key counts, without the blanks around it" "${site}my_org:c.d-1&pullRequest=7"
-for key in 'a b' 'a&id=b' '\\u0061' ''; do
-  commit "sonar.projectKey=$key\n"
-  run "${pull[@]}" SONAR_HEAD_SHA="$sha"
-  links "no address for the project key '$key'" ""
-done
-run GITHUB_OUTPUT
-eq "GITHUB_OUTPUT is optional" 0 "$rc"
 
 # -- The commit that the repository's lines come from ------------------------
 echo sonar.projectKey=checked-out > "$tree/sonar-project.properties"

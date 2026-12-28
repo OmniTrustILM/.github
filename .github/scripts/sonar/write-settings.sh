@@ -11,7 +11,7 @@
 #        SONAR_PR_NUMBER, SONAR_PR_BRANCH, SONAR_PR_BASE (only for a pull request),
 #        SONAR_WORK_DIR (the scanner's own folder), SONAR_JDK_HOME (may be empty)
 # Writes: SONAR_SETTINGS_FILE; creates its folder and SONAR_WORK_DIR; a line in $GITHUB_STEP_SUMMARY when a push has no
-#         version; url, the address the analysis will have, to $GITHUB_OUTPUT
+#         version
 set -euo pipefail
 
 # shellcheck source=/dev/null
@@ -70,20 +70,6 @@ owned_settings() {
   if [[ -n "${SONAR_JDK_HOME:-}" ]]; then setting sonar.java.jdkHome "$SONAR_JDK_HOME"; fi
 }
 
-# analysis_url <file> prints the address that SonarCloud gives the analysis, or nothing when the project key in the file
-# is not written plainly.
-analysis_url() {
-  local key
-  key="$(LC_ALL=C sed -nE 's/^[[:space:]]*sonar[.]projectKey[[:space:]]*[=:][[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/p' \
-    "$1" | tail -n 1)"
-  [[ "$key" =~ ^[A-Za-z0-9_.:-]+$ ]] || return 0
-  if [[ "$SONAR_EVENT" == pull_request ]]; then
-    echo "https://sonarcloud.io/dashboard?id=$key&pullRequest=$SONAR_PR_NUMBER"
-  else
-    echo "https://sonarcloud.io/dashboard?id=$key&branch=$SONAR_DEFAULT_BRANCH"
-  fi
-}
-
 check_environment() {
   require_env SONAR_TREE SONAR_SETTINGS_FILE SONAR_WORK_DIR SONAR_EVENT SONAR_HEAD_SHA SONAR_DEFAULT_BRANCH \
     SONAR_ORGANIZATION GITHUB_REPOSITORY
@@ -103,7 +89,7 @@ check_environment() {
 }
 
 main() {
-  local draft version="" owned url
+  local draft version="" owned
   check_environment
 
   # The file gets its name when it is complete, so a failure leaves none for the scanner.
@@ -119,9 +105,6 @@ main() {
   printf '\n\n%s\n' "$owned" >> "$draft" || fail "cannot write $(shown "$draft")"
   mkdir -p "$SONAR_WORK_DIR" || fail "cannot create $(shown "$SONAR_WORK_DIR")"
   mv "$draft" "$SONAR_SETTINGS_FILE" || fail "cannot write $(shown "$SONAR_SETTINGS_FILE")"
-
-  url="$(analysis_url "$SONAR_SETTINGS_FILE")"
-  if [[ -n "$url" ]]; then echo "url=$url" >> "${GITHUB_OUTPUT:-/dev/null}"; fi
 
   [[ "$SONAR_EVENT" == push ]] || return 0
   if [[ -n "$version" ]]; then

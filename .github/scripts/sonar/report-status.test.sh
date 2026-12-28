@@ -104,20 +104,6 @@ eq "the whole request, sent once" "0 $request" "$rc $(< "$tmp/calls")"
 eq "the log says which status was set, and nothing of GitHub's answer" \
   "Commit status set on 0123456789abcdef0123456789abcdef01234567: success, Analysed" "$(< "$tmp/log")"
 
-# links_to <case> <address of the analysis> <expected target>
-links_to() {
-  SONAR_ANALYSIS_URL="$2" run main
-  eq "$1" "0 target_url=$3" "$rc $(grep '^target_url=' "$tmp/calls")"
-}
-analysis="https://sonarcloud.io/dashboard?id=Example_my.widget%3Ax&pullRequest=7"
-links_to "the status links to the analysis" "$analysis" "$analysis"
-SONAR_ANALYZE_RESULT=failure links_to "to the run when it failed, because there may be no analysis" "$analysis" "$url"
-links_to "to the run when there is no analysis" "" "$url"
-for other in "http://sonarcloud.io/dashboard?id=x" "https://example.com/dashboard?id=x" "$analysis x" \
-  "$analysis"$'\n'"x" "https://sonarcloud.io/dashboard?id=<x>"; do
-  links_to "to the run when the address is not one of an analysis: ${other@Q}" "$other" "$url"
-done
-
 SONAR_DECISION=skip SONAR_REASON=no-inputs SONAR_ANALYZE_RESULT=skipped run main
 eq "the log says that no status was needed, and why" \
   "No commit status needed: decision skip, reason no-inputs, analysis skipped" "$(< "$tmp/log")"

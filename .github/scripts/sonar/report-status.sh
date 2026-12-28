@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Sets the commit status "SonarQube Analysis" on the analysed commit: that the analysis is running, how it ended, or
-# why there was none. It links to the analysis when that succeeded, and otherwise to the run. GitHub does not list a
-# run that another run has started on the pull request, so without this status nobody sees there that it runs or broke.
+# Sets the commit status "SonarQube Analysis" on the analysed commit, with a link to the run: that the analysis is
+# running, how it ended, or why there was none. GitHub does not list a run that another run has started on the pull
+# request, so without this status nobody sees there that it runs, or that it broke before the scanner could report.
 #
 # Nothing of the pull request is read, and no text from outside is part of a description.
 #
-# Reads: GH_TOKEN (statuses: write), GITHUB_REPOSITORY, SONAR_HEAD_SHA, SONAR_RUN_URL, SONAR_ANALYSIS_URL (optional),
+# Reads: GH_TOKEN (statuses: write), GITHUB_REPOSITORY, SONAR_HEAD_SHA, SONAR_RUN_URL (where the status links to),
 #        SONAR_DECISION, SONAR_REASON (outputs of decide.sh), SONAR_ANALYZE_RESULT (running, or the job's result); these
 #        three may be empty
 # Writes: at most one commit status, on GitHub
@@ -44,7 +44,7 @@ status_for() {
 }
 
 main() {
-  local name status state description message link
+  local name status state description message
   require_env GH_TOKEN GITHUB_REPOSITORY SONAR_HEAD_SHA SONAR_RUN_URL
   for name in SONAR_DECISION SONAR_REASON SONAR_ANALYZE_RESULT; do
     [[ -v "$name" ]] || fail "$name must be set, even when it is empty"
@@ -60,13 +60,9 @@ main() {
   fi
 
   IFS='|' read -r state description <<< "$status"
-  link="$SONAR_RUN_URL"
-  if [[ "$state" == success && "${SONAR_ANALYSIS_URL:-}" =~ ^https://sonarcloud\.io/dashboard\?[A-Za-z0-9_.:%=\&-]+$ ]]; then
-    link="$SONAR_ANALYSIS_URL"
-  fi
   # gh's own message quotes GitHub's answer, so only the HTTP status in it is shown.
   message="$(api "repos/$GITHUB_REPOSITORY/statuses/$SONAR_HEAD_SHA" --method POST -f state="$state" \
-    -f context="SonarQube Analysis" -f description="$description" -f target_url="$link" \
+    -f context="SonarQube Analysis" -f description="$description" -f target_url="$SONAR_RUN_URL" \
     2>&1 > /dev/null)" ||
     fail "the commit status could not be set:" \
       "$(grep -oE 'HTTP [0-9]{3}' <<< "$message" || echo "no answer from GitHub")"

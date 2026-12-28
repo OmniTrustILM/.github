@@ -110,13 +110,6 @@ workflow_checks() {
      | [.if, .env.SONAR_ANALYZE_RESULT, .["continue-on-error"]]]
     | select(. != [["steps.decide.outputs.decision == '\''analyse'\''", "running", true]])'
 
-  check "report gets the address of the analysis from the settings, not from the scan" '
-    [([.jobs.analyze.steps[]? | select(.id == "settings") | .run] | first),
-     .jobs.analyze.outputs,
-     ([.jobs.report.steps[]? | .env.SONAR_ANALYSIS_URL | values] | first)]
-    | select(. != ["bash \"$RUNNER_TEMP/sonar/scripts/write-settings.sh\"",
-        {"url": "${{ steps.settings.outputs.url }}"}, "${{ needs.analyze.outputs.url }}"])'
-
   check "report also runs after a cancelled analysis" '
     .jobs.report.if | select(. != "${{ always() && needs.decide.result == '\''success'\'' }}")'
 
@@ -218,12 +211,12 @@ workflow_checks() {
     | [.jobs.analyze.steps[]? | select(uses("actions/download-artifact@")) | .with.path]
     | select(. == [] or any(.[]; . != $folders.SONAR_INPUTS))'
 
-  check "report reads only results, decision, reason and the address of the analysis" '
+  check "report reads only results, decision and reason of other jobs" '
     .jobs.report
     | if . == null then "no job report"
       else .. | strings
         | select(
-            gsub("\\bneeds\\.(decide\\.(result|outputs\\.(decision|reason))|analyze\\.(result|outputs\\.url))(?![\\w.\\[-])"; "")
+            gsub("\\bneeds\\.(decide\\.(result|outputs\\.(decision|reason))|analyze\\.result)(?![\\w.\\[-])"; "")
             | test("\\bneeds\\b"; "i"))
       end'
 }
