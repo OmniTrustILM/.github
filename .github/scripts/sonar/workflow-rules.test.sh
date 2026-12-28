@@ -84,13 +84,13 @@ workflow_checks() {
 
   check "permissions of decide" '
     .jobs.decide.permissions
-    | select(. != {"actions": "read", "contents": "read", "pull-requests": "read", "checks": "write"})'
+    | select(. != {"actions": "read", "contents": "read", "pull-requests": "read"})'
 
   check "permissions of analyze" '
     .jobs.analyze.permissions | select(. != {"actions": "read", "contents": "read"})'
 
   check "permissions of report" '
-    .jobs.report.permissions | select(. != {"checks": "write"})'
+    .jobs.report.permissions | select(. != {})'
 
   check "no concurrency on the workflow or on decide" '
     (select(has("concurrency")) | "on the workflow"),
@@ -110,8 +110,23 @@ workflow_checks() {
      | [.id, .if, .env.SONAR_ANALYZE_RESULT, .["continue-on-error"]]]
     | select(. != [["running", "steps.decide.outputs.decision == '\''analyse'\''", "running", true]])'
 
-  check "report also runs after a cancelled analysis" '
-    .jobs.report.if | select(. != "${{ always() && needs.decide.result == '\''success'\'' }}")'
+  check "report also runs after a cancelled analysis, but not for a commit that is skipped" '
+    .jobs.report.if
+    | select(. != "always() && needs.decide.result == '\''success'\'' && needs.decide.outputs.decision != '\''skip'\''")'
+
+  # The key of the app must never be on the runner that gets the files of a pull request.
+  check "only decide and report create a token of the app, which may do nothing but report checks" '
+    [.jobs // {} | to_entries[] | .key as $job | .value.steps[]?
+     | select(uses("actions/create-github-app-token@")) | [$job, .id, .with]]
+    | select(. != [["decide", "report"][] | [., "app", {
+        "app-id": "${{ secrets.SONAR_GH_APP_ID }}",
+        "private-key": "${{ secrets.SONAR_GH_APP_PRIVATE_KEY }}",
+        "permission-checks": "write"
+      }]])'
+
+  check "the check is reported with the token of the app" '
+    [.jobs[]?.steps[]? | select(.run == "bash \"$RUNNER_TEMP/sonar/scripts/report-status.sh\"") | .env.GH_TOKEN]
+    | select(. != ["${{ steps.app.outputs.token }}", "${{ steps.app.outputs.token }}"])'
 
   check "analyze runs on ubuntu-latest" '
     .jobs.analyze["runs-on"] | select(. != "ubuntu-latest")'
@@ -150,8 +165,9 @@ workflow_checks() {
          "${{ secrets.SONAR_TOKEN }}"
        ]])
      | {steps_with_token: .}),
-    ([.. | strings | select(test("\\bsecrets\\b"; "i"))]
-     | select(. != ["${{ secrets.SONAR_TOKEN }}"])
+    ([.. | strings | select(test("\\bsecrets\\b"; "i"))] | sort
+     | select(. != (["SONAR_TOKEN", "SONAR_GH_APP_ID", "SONAR_GH_APP_ID", "SONAR_GH_APP_PRIVATE_KEY",
+         "SONAR_GH_APP_PRIVATE_KEY"] | map("${{ secrets." + . + " }}") | sort))
      | {values_with_secrets: .})'
 
   # Without an id, no later step can read an output of the scan.

@@ -61,7 +61,7 @@ sent() {
   else
     printf '%s\n' -f status=completed -f "conclusion=${1%%|*}"
   fi
-  printf '%s\n' -f "output[title]=${1#*|}" -f "output[summary]=[Open the steps and the log]($url)" --jq .id
+  printf '%s\n' -f "details_url=$url" -f "output[title]=${1#*|}" -f "output[summary]=[Open the steps and the log]($url)" --jq .id
 }
 
 # row <decision> <reason> <result> <state|title, or nothing>: what status_for prints, and what main sends

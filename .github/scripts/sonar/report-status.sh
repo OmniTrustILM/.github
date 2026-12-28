@@ -8,7 +8,7 @@
 #
 # Nothing of the pull request is read, and no text from outside is part of the check.
 #
-# Reads: GH_TOKEN (checks: write), GITHUB_REPOSITORY, SONAR_HEAD_SHA, SONAR_RUN_URL (the run to link to),
+# Reads: GH_TOKEN (of the GitHub App that owns the check), GITHUB_REPOSITORY, SONAR_HEAD_SHA, SONAR_RUN_URL (the run to link to),
 #        SONAR_DECISION, SONAR_REASON (outputs of decide.sh), SONAR_ANALYZE_RESULT (running, or the job's result); these
 #        three may be empty
 #        SONAR_CHECK_RUN (optional: the number of the check that shows as running, which then gets the result)
@@ -78,7 +78,7 @@ main() {
     request+=(-f status=completed -f conclusion="$state")
   fi
   # gh's own message quotes GitHub's answer, so only the HTTP status in it is shown.
-  answer="$(api "${request[@]}" -f "output[title]=$title" \
+  answer="$(api "${request[@]}" -f details_url="$SONAR_RUN_URL" -f "output[title]=$title" \
     -f "output[summary]=[Open the steps and the log]($SONAR_RUN_URL)" --jq .id 2>&1)" ||
     fail "the check could not be reported:" \
       "$(grep -oE 'HTTP [0-9]{3}' <<< "$answer" || echo "no answer from GitHub")"
