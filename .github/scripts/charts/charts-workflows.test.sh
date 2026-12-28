@@ -16,13 +16,16 @@ release_step="Check for non-develop versions (release PRs)"
 select_step="Select charts to publish"
 umbrella_step="Select the umbrella chart"
 
-# chart <name> <version> [<dependency> <version>]: writes a sample chart.
+# chart <name> <version> [<dependency> <version>]: writes a sample chart, with a lock
+# when it has a dependency.
 chart() {
   local name="$1" version="$2" dependency="${3:-}" dependency_version="${4:-}"
   local file="$tmp/charts/$name/Chart.yaml"
   mkdir -p "$tmp/charts/$name"
   printf 'apiVersion: v2\nname: %s\nversion: %s\n' "$name" "$version" > "$file"
-  if [[ -n "$dependency" ]]; then dependencies "$dependency" "$dependency_version" >> "$file"; fi
+  if [[ -n "$dependency" ]]; then
+    dependencies "$dependency" "$dependency_version" | tee -a "$file" > "$tmp/charts/$name/Chart.lock"
+  fi
 }
 
 dependencies() {
@@ -53,6 +56,8 @@ chart develop-dependency 1.0.0 base 2.1.0-1-develop
 chart floating-dependency 1.0.0 base 0.0.0
 chart range 1.0.0 base ">=2.0.0-0"
 dependencies base 2.1.0-develop > "$tmp/charts/range/Chart.lock"
+chart unlocked 1.0.0 base ">=2.0.0-0"
+rm "$tmp/charts/unlocked/Chart.lock"
 chart development 1.1.0-develop base 2.1.0-1-develop
 
 for case in "charts-test.yml|$release_step" "charts-publish.yml|$select_step"; do
@@ -66,6 +71,7 @@ for case in "charts-test.yml|$release_step" "charts-publish.yml|$select_step"; d
   run "a -develop dependency" refuse "base 2.1.0-1-develop" charts/develop-dependency
   run "a 0.0.0 dependency" refuse "base 0.0.0" charts/floating-dependency
   run "a range locked to a -develop version" refuse "base 2.1.0-develop" charts/range
+  run "dependencies without a lock" refuse "no Chart.lock" charts/unlocked
   run "one refused chart among others" refuse "base 2.1.0-1-develop" $'charts/plain\ncharts/develop-dependency'
 done
 

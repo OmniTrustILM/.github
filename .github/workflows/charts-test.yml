@@ -172,7 +172,12 @@ jobs:
               exit 1
             fi
             files=("${CHART}/Chart.yaml")
-            if [[ -f "${CHART}/Chart.lock" ]]; then files+=("${CHART}/Chart.lock"); fi
+            if [[ -f "${CHART}/Chart.lock" ]]; then
+              files+=("${CHART}/Chart.lock")
+            elif [[ $(yq '.dependencies | length' "${CHART}/Chart.yaml") -gt 0 ]]; then
+              echo "::error::Chart $CHART $version has dependencies but no Chart.lock, which pins their versions"
+              exit 1
+            fi
             develop=$(yq ea -N '[.dependencies[] | select(.version == "*-develop*" or .version == "0.0.0") | .name + " " + .version] | unique | join(", ")' "${files[@]}")
             if [[ -n "$develop" ]]; then
               echo "::error::Chart $CHART $version depends on development versions: $develop"
