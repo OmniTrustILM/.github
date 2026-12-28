@@ -18,13 +18,16 @@ umbrella_step="Select the umbrella chart"
 
 # chart <name> <version> [<dependency> <version>]: writes a sample chart.
 chart() {
-  mkdir -p "$tmp/charts/$1"
-  printf 'apiVersion: v2\nname: %s\nversion: %s\n' "$1" "$2" > "$tmp/charts/$1/Chart.yaml"
-  if [[ $# -eq 4 ]]; then dependencies "$3" "$4" >> "$tmp/charts/$1/Chart.yaml"; fi
+  local name="$1" version="$2" dependency="${3:-}" dependency_version="${4:-}"
+  local file="$tmp/charts/$name/Chart.yaml"
+  mkdir -p "$tmp/charts/$name"
+  printf 'apiVersion: v2\nname: %s\nversion: %s\n' "$name" "$version" > "$file"
+  if [[ -n "$dependency" ]]; then dependencies "$dependency" "$dependency_version" >> "$file"; fi
 }
 
 dependencies() {
-  printf 'dependencies:\n  - name: %s\n    version: "%s"\n    repository: oci://example.com/charts\n' "$1" "$2"
+  local name="$1" version="$2"
+  printf 'dependencies:\n  - name: %s\n    version: "%s"\n    repository: oci://example.com/charts\n' "$name" "$version"
 }
 
 # expect <case> <pass|refuse> <text> <workflow> <step> [VAR=value ...]: runs the step
@@ -54,7 +57,10 @@ chart development 1.1.0-develop base 2.1.0-1-develop
 
 for case in "charts-test.yml|$release_step" "charts-publish.yml|$select_step"; do
   workflow="${case%%|*}"; step="${case#*|}"
-  run() { expect "$workflow: $1" "$2" "$3" "$workflow" "$step" GITHUB_REF_TYPE=tag changed_charts="$4"; }
+  run() {
+    local name="$1" want="$2" text="$3" charts="$4"
+    expect "$workflow: $name" "$want" "$text" "$workflow" "$step" GITHUB_REF_TYPE=tag changed_charts="$charts"
+  }
   run "a chart without dependencies" pass "" charts/plain
   run "a released dependency" pass "" charts/released
   run "a -develop dependency" refuse "base 2.1.0-1-develop" charts/develop-dependency
@@ -67,8 +73,9 @@ expect "a branch publishes a development chart with a -develop dependency" pass 
   charts-publish.yml "$select_step" GITHUB_REF_TYPE=branch changed_charts=charts/development
 
 umbrella() {
-  expect "manual run: $1" "$2" "$3" charts-publish.yml "$umbrella_step" \
-    DEFAULT_BRANCH=main UMBRELLA_CHART="$4" GITHUB_REF="$5"
+  local name="$1" want="$2" text="$3" chart="$4" ref="$5"
+  expect "manual run: $name" "$want" "$text" charts-publish.yml "$umbrella_step" \
+    DEFAULT_BRANCH=main UMBRELLA_CHART="$chart" GITHUB_REF="$ref"
 }
 umbrella "publishes only the umbrella" pass $'changed=true\numbrella=charts/development\nchanged_charts=charts/development' \
   ./charts/development/ refs/heads/main
