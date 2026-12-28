@@ -274,7 +274,7 @@ jobs:
   report:
     name: Report
     needs: [decide, analyze]
-    if: always() && needs.decide.result == 'success' && needs.decide.outputs.decision != 'skip'
+    if: always() && !contains(fromJSON('["", "skip"]'), needs.decide.outputs.decision)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

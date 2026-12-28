@@ -8,9 +8,10 @@
 #
 # Nothing of the pull request is read, and no text from outside is part of the check.
 #
-# Reads: GH_TOKEN (of the GitHub App that owns the check), GITHUB_REPOSITORY, SONAR_HEAD_SHA, SONAR_RUN_URL (the run to link to),
-#        SONAR_DECISION, SONAR_REASON (outputs of decide.sh), SONAR_ANALYZE_RESULT (running, or the job's result); these
-#        three may be empty
+# Reads: GH_TOKEN (of the GitHub App that owns the check), GITHUB_REPOSITORY, SONAR_HEAD_SHA,
+#        SONAR_RUN_URL (the run to link to),
+#        SONAR_DECISION, SONAR_REASON (outputs of decide.sh), SONAR_ANALYZE_RESULT (running, or the job's result);
+#        these three may be empty
 #        SONAR_CHECK_RUN (optional: the number of the check that shows as running, which then gets the result)
 # Writes: at most one check, on GitHub; for a running analysis check_run, its number, to $GITHUB_OUTPUT
 set -euo pipefail
@@ -48,7 +49,7 @@ status_for() {
 }
 
 main() {
-  local name status state title answer
+  local name status state title answer errors
   local -a request
   require_env GH_TOKEN GITHUB_REPOSITORY SONAR_HEAD_SHA SONAR_RUN_URL
   for name in SONAR_DECISION SONAR_REASON SONAR_ANALYZE_RESULT; do
@@ -78,10 +79,11 @@ main() {
     request+=(-f status=completed -f conclusion="$state")
   fi
   # gh's own message quotes GitHub's answer, so only the HTTP status in it is shown.
+  errors="$(mktemp)" || fail "cannot create a temporary file"
   answer="$(api "${request[@]}" -f details_url="$SONAR_RUN_URL" -f "output[title]=$title" \
-    -f "output[summary]=[Open the steps and the log]($SONAR_RUN_URL)" --jq .id 2>&1)" ||
+    -f "output[summary]=[Open the steps and the log]($SONAR_RUN_URL)" --jq .id 2> "$errors")" ||
     fail "the check could not be reported:" \
-      "$(grep -oE 'HTTP [0-9]{3}' <<< "$answer" || echo "no answer from GitHub")"
+      "$(grep -oE 'HTTP [0-9]{3}' "$errors" || echo "no answer from GitHub")"
   echo "Check reported on $SONAR_HEAD_SHA: $state, $title"
 
   if [[ "$state" == in_progress ]]; then

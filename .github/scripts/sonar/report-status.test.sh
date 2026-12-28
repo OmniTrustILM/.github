@@ -28,11 +28,13 @@ refused() { eq "$1" "1 ::error::$2" "$rc $(cat "$tmp/log" "$tmp/calls")"; }
 # other one. With $error the call fails as gh does, which prints GitHub's answer and a message of its own.
 reply=41234567890
 error=""
+warning=""
 api() {
   printf '%s\n' "$@" | tee -a "$tmp/calls" >> "$tmp/all"
   [[ "$1" == repos/example/widget/check-runs || "$1" == repos/example/widget/check-runs/41 ]] ||
     error="unexpected call: $*"
   echo "$reply"
+  [[ -z "$warning" ]] || echo "$warning" >&2
   [[ -z "$error" ]] || { echo "$error" >&2; return 1; }
 }
 
@@ -108,6 +110,8 @@ SONAR_ANALYZE_RESULT=running run main
 eq "a running analysis: the log, and the number of the check as output" \
   "Check reported on $sha: in_progress, The analysis is running check_run=41234567890" \
   "$(< "$tmp/log") $(< "$tmp/output")"
+warning="A new release of gh is available" SONAR_ANALYZE_RESULT=running run main
+eq "a warning of gh does not get into the number" "0 check_run=41234567890" "$rc $(< "$tmp/output")"
 SONAR_CHECK_RUN=41 SONAR_ANALYZE_RESULT=running run main
 eq "a running analysis is always a new check" repos/example/widget/check-runs "$(head -n 1 "$tmp/calls")"
 
