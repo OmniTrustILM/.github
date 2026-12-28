@@ -187,6 +187,10 @@ eq "what the build prints is no command" "::error::from the build
 ::$word::
 Results of the build taken over, projects: 1" "$(sed '1,/^::stop/d' "$tmp/log")"
 
+run "" SONAR_TRUSTED=true
+eq "the repository's own code is built in the container, too" "0 run $results/out/0/ProjectInfo.xml" \
+  "$rc $(head -n 1 "$tmp/started") $(ls "$results"/out/*/ProjectInfo.xml)"
+
 run "mkdir out/1; sed '/ProjectLanguage/d' out/0/ProjectInfo.xml > out/1/ProjectInfo.xml; rm -r conf/0"
 eq "a project that is not C# is left out, one without sources has an empty list" "0 0 yes" \
   "$rc $(cd "$results/out" && echo [0-9]*) $([[ -f "$results/conf/0/FilesToAnalyze.txt" && ! -s "$results/conf/0/FilesToAnalyze.txt" ]] && echo yes)"
@@ -220,9 +224,14 @@ refused "only a project with an unusual number" "the build left no C# project"
 run "cd ..; mv .sonarqube moved; ln -s moved .sonarqube"
 refused "a link in place of the results" "the build must leave the folder .sonarqube"
 for change in 's/Calc</Ca\&amp;lc</' 's/>Product</>Other</' 's/-7c6f4997bf40//' 's/>false</>maybe</' \
-  's:/src/Calc.csproj:/../x.csproj:' 's/25992608-e89f/25992608e89f-/' 's:.*ProjectName.*:&@  <ProjectName></ProjectName>:' 's:<FullPath>.*<:<FullPath>/etc/passwd<:' '/ProjectName/p' '/FullPath/d'; do
+  's/25992608-e89f/25992608e89f-/' 's:.*ProjectName.*:&@  <ProjectName></ProjectName>:' '/ProjectName/p' '/FullPath/d'; do
   run "sed '$change' out/0/ProjectInfo.xml | tr @ '\n' > x; mv x out/0/ProjectInfo.xml"
   refused "a project description changed by $change" "the build describes project 0 in an unusual way"
+done
+
+for path in "$tmp/info" 'TREE/../x.csproj' 'TREE/obj/made.csproj'; do
+  run "sed 's:<FullPath>.*<:<FullPath>${path/TREE/$tmp/run-$((runs + 1))/tree}<:' out/0/ProjectInfo.xml > x; mv x out/0/ProjectInfo.xml"
+  refused "only the project ${path#"$tmp/"}, which is not in the tree" "the build left no C# project"
 done
 
 for name in SONAR_TREE SONAR_CWD SONAR_DOTNET_BIN SONAR_SETTINGS_FILE SONAR_BUILD_DIR SONAR_BUILD_IMAGE DOTNET_ROOT; do

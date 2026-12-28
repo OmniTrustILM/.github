@@ -189,14 +189,17 @@ workflow_checks() {
       ])'
 
   check "each tool is installed for its scanner" '
-    [.jobs.analyze.steps[]?
-     | select(uses("sonarsource/") or uses("actions/setup-") or ((.run // "") | startswith("dotnet tool install")))
-     | .if]
-    | select(. != ["inputs.scanner == '\''cli'\''", "inputs.java-version != '\'''\''",
-        "inputs.scanner == '\''dotnet'\''", "inputs.scanner == '\''dotnet'\''"])'
+    def tool: (.uses // "" | ascii_downcase | capture("\\A(?<name>sonarsource/[a-z-]+|actions/setup-[a-z]+)@") | .name),
+      (.run // "" | capture("\\A(?<name>dotnet tool install) ") | .name);
+    [.jobs.analyze.steps[]? | .if as $if | tool | [., $if]]
+    | select(. != [
+        ["sonarsource/sonarqube-scan-action", "inputs.scanner == '\''cli'\''"],
+        ["actions/setup-java", "inputs.java-version != '\'''\''"],
+        ["actions/setup-dotnet", "inputs.scanner == '\''dotnet'\''"], ["dotnet tool install", "inputs.scanner == '\''dotnet'\''"]
+      ])'
 
-  check "every script learns from decide whether the code is trusted" '
-    [.jobs[]?.steps[]?.env | objects | select(has("SONAR_TRUSTED")) | .SONAR_TRUSTED]
+  check "every script of analyze learns from decide whether the code is trusted" '
+    [.jobs.analyze.steps[]? | select((.run // "") | startswith("bash ")) | .env.SONAR_TRUSTED]
     | select(length != 6 or unique != ["${{ needs.decide.outputs.trusted }}"])'
 
   # Without an id, no later step can read an output of the scan.

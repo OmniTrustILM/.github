@@ -69,7 +69,7 @@ plain='[^[:cntrl:]<>&"]+'
 in_tree() { [[ "$2" == "$1"/* && "$2/" != */../* && -f "$2" ]]; }
 
 # take_project <number> <tree> <folder of the scanner> takes over one built project. It runs in the build's folder
-# .sonarqube. A source that is not in the tree is left out: the build or a package made it.
+# .sonarqube. A project or a source that is not in the tree is left out: the build or a package made it.
 take_project() {
   local number="$1" tree="$2" to="$3/.sonarqube" info="out/$1/ProjectInfo.xml" name type guid path excluded source
   local element text variant=""
@@ -77,8 +77,9 @@ take_project() {
   name="$(value_of "$info" ProjectName "$plain")" && type="$(value_of "$info" ProjectType 'Product|Test')" &&
     guid="$(value_of "$info" ProjectGuid '[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}')" &&
     excluded="$(value_of "$info" IsExcluded 'true|false')" &&
-    path="$(value_of "$info" FullPath "$plain")" && in_tree "$tree" "$path" ||
+    path="$(value_of "$info" FullPath "$plain")" ||
     fail "the build describes project $number in an unusual way"
+  in_tree "$tree" "$path" || { echo "Project $number is not in the tree, left out"; return 0; }
   mkdir -p "$to/out/$number/output-cs" "$to/conf/$number" || fail "cannot create the folders of project $number"
 
   if [[ -f "conf/$number/FilesToAnalyze.txt" ]]; then
