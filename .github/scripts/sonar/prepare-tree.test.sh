@@ -396,7 +396,7 @@ artifact "$inputs"
 add jacoco.xml '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><!DOCTYPE report PUBLIC '\
 '"-//JACOCO//DTD Report 1.1//EN" "report.dtd"><report name="a"></report>'
 add cobertura.xml '<?xml version="1.0"?>\n<!DOCTYPE coverage SYSTEM '\
-'"http://cobertura.sourceforge.net/xml/coverage-04.dtd">\n\n<coverage></coverage>\n'
+'"https://cobertura.sourceforge.net/xml/coverage-04.dtd">\n\n<coverage></coverage>\n'
 add coverage-py.xml '<?xml version="1.0" ?>\n<coverage version="7.18.0">\n'\
 '\t<!-- Based on https://raw.githubusercontent.com/cobertura/web/master/htdocs/xml/coverage-04.dtd -->\n</coverage>\n'
 add golangci-lint.xml '<?xml version="1.0" encoding="UTF-8"?>\n\n<checkstyle version="5.0"></checkstyle>\n'
