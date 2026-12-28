@@ -9,8 +9,9 @@
 #
 # Reads: SONAR_TREE, SONAR_CWD (the folder in which dotnet-begin.sh started the scanner),
 #        SONAR_TRUSTED (true for the repository's own code; every other value means a fork)
-#        Only for a fork: SONAR_DOTNET_BIN (the scanner), SONAR_BUILD_DIR (a folder for the copies, missing or empty),
-#        SONAR_BUILD_IMAGE (the image of the container, which gets the runner's .NET SDK), DOTNET_ROOT, HOME,
+#        Only for a fork: SONAR_DOTNET_BIN (the scanner), SONAR_SETTINGS_FILE (which dotnet-begin.sh has written),
+#        SONAR_BUILD_DIR (a folder for the copies, missing or empty), SONAR_BUILD_IMAGE (the image of the container, which gets
+#        the runner's .NET SDK), DOTNET_ROOT, HOME,
 #        SONAR_ANALYSERS (where the scanner keeps the analysers, default /tmp/.sonarqube),
 #        SONAR_MAX_INPUT_BYTES (default 2147483648)
 # Writes: the results into SONAR_CWD; for the repository's own code the build's files into the tree
@@ -36,14 +37,16 @@ build_apart() {
   for path in "$analysers" "$targets" "$tool" "$DOTNET_ROOT"; do
     [[ -d "$path" ]] || fail "the build needs the folder $(shown "$path")"
   done
-  mkdir "$SONAR_BUILD_DIR/home" && cp -R "$tree" "$SONAR_BUILD_DIR/tree" && cp -R "$cwd" "$SONAR_BUILD_DIR/cwd" &&
+  # docker would create a missing folder on the way to a volume as root's, and the build writes beside the targets.
+  mkdir -p "$SONAR_BUILD_DIR/home/${targets#"$HOME"/}" &&
+    cp -R "$tree" "$SONAR_BUILD_DIR/tree" && cp -R "$cwd" "$SONAR_BUILD_DIR/cwd" &&
     copy_sdk_choice "$tree" "$SONAR_BUILD_DIR/cwd" && chmod -R a+rwX "$SONAR_BUILD_DIR" ||
     fail "cannot copy the tree for the build"
   run_as_text docker run --rm --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --pids-limit 4096 \
     --volume "$SONAR_BUILD_DIR/home:$HOME" --volume "$SONAR_BUILD_DIR/tree:$tree" --volume "$SONAR_BUILD_DIR/cwd:$cwd" \
     --volume "$targets:$targets:ro" --volume "$analysers:$analysers:ro" --volume "$tool:$tool:ro" \
-    --volume "$DOTNET_ROOT:$DOTNET_ROOT:ro" --workdir "$cwd" --env "HOME=$HOME" --env "DOTNET_ROOT=$DOTNET_ROOT" \
-    --env DOTNET_NOLOGO=true --env DOTNET_CLI_TELEMETRY_OPTOUT=true \
+    --volume "$SONAR_SETTINGS_FILE:$SONAR_SETTINGS_FILE:ro" --volume "$DOTNET_ROOT:$DOTNET_ROOT:ro" --workdir "$cwd" \
+    --env "HOME=$HOME" --env "DOTNET_ROOT=$DOTNET_ROOT" --env DOTNET_NOLOGO=true --env DOTNET_CLI_TELEMETRY_OPTOUT=true \
     "$SONAR_BUILD_IMAGE" "$DOTNET_ROOT/dotnet" build "$tree"
 }
 
@@ -63,6 +66,7 @@ in_tree() { [[ "$2" == "$1"/* && "$2/" != */../* && -f "$2" ]]; }
 # .sonarqube. A source that is not in the tree is left out: the build or a package made it.
 take_project() {
   local number="$1" tree="$2" to="$3/.sonarqube" info="out/$1/ProjectInfo.xml" name type guid path excluded source
+  local element text variant=""
   [[ "$(value_of "$info" ProjectLanguage '.*')" == "C#" ]] || { echo "Project $number is not C#, left out"; return 0; }
   name="$(value_of "$info" ProjectName '[A-Za-z0-9 ._+-]+')" && type="$(value_of "$info" ProjectType 'Product|Test')" &&
     guid="$(value_of "$info" ProjectGuid '[0-9A-Fa-f-]{36}')" &&
@@ -80,6 +84,10 @@ take_project() {
   take_files "out/$number" "$to" '^Issues[.]json$'
   take_files "out/$number/output-cs" "$to" '^[a-z-]+[.]pb$'
 
+  # They tell the builds of one project for several frameworks apart.
+  for element in Configuration Platform TargetFramework; do
+    if text="$(value_of "$info" "$element" '[A-Za-z0-9 ._+-]+')"; then variant+="  <$element>$text</$element>"$'\n'; fi
+  done
   cat > "$to/$info" << XML
 <?xml version="1.0" encoding="utf-8"?>
 <ProjectInfo xmlns="http://www.sonarsource.com/msbuild/integration/2015/1">
@@ -96,7 +104,7 @@ take_project() {
     <Property Name="sonar.cs.roslyn.reportFilePaths">$to/out/$number/Issues.json</Property>
     <Property Name="sonar.cs.analyzer.projectOutPaths">$to/out/$number</Property>
   </AnalysisSettings>
-</ProjectInfo>
+$variant</ProjectInfo>
 XML
   taken=$((taken + 1))
 }
@@ -141,11 +149,12 @@ main() {
     return
   fi
 
-  require_env SONAR_DOTNET_BIN SONAR_BUILD_DIR SONAR_BUILD_IMAGE DOTNET_ROOT HOME
+  require_env SONAR_DOTNET_BIN SONAR_SETTINGS_FILE SONAR_BUILD_DIR SONAR_BUILD_IMAGE DOTNET_ROOT HOME
   # The container has each folder at its path on the runner, and docker splits a volume at the colon.
-  for path in "$tree" "$cwd" "$HOME" "$DOTNET_ROOT" "$SONAR_DOTNET_BIN" "$SONAR_BUILD_DIR"; do
+  for path in "$tree" "$cwd" "$HOME" "$DOTNET_ROOT" "$SONAR_DOTNET_BIN" "$SONAR_SETTINGS_FILE" "$SONAR_BUILD_DIR"; do
     is_safe_name "$path" && [[ "$path" == /* ]] || fail "the build needs plain absolute paths, got $(shown "$path")"
   done
+  [[ -f "$SONAR_SETTINGS_FILE" ]] || fail "SONAR_SETTINGS_FILE must name an existing file"
   empty_folder SONAR_BUILD_DIR "$tree"
   echo "Building the code of a fork in a container"
   build_apart "$tree" "$cwd" || fail "the build failed"

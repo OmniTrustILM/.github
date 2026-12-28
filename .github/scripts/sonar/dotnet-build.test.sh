@@ -53,10 +53,13 @@ info() {
     <Property Name="sonar.other">value</Property>
   </AnalysisSettings>
   <Configuration>Debug</Configuration>
+  <Platform>&amp;</Platform>
+  <TargetFramework>net10.0</TargetFramework>
 </ProjectInfo>
 XML
 }
 info > "$tmp/info"
+touch "$tmp/settings.xml"
 
 # run <commands of the build> <name=value…> starts the script for a fork whose build writes one project and then runs
 # the commands. Exit code in $rc; the folder of the run is $work.
@@ -81,6 +84,7 @@ COMMANDS
     set -e
     export PATH="$tmp/bin:$PATH" SONAR_TREE="$tree" SONAR_CWD="$cwd" SONAR_TRUSTED=false HOME="$tmp/home" \
       SONAR_DOTNET_BIN="$tmp/tool/dotnet-sonarscanner" SONAR_BUILD_DIR="$work/build" SONAR_ANALYSERS="$tmp/analysers" \
+      SONAR_SETTINGS_FILE="$tmp/settings.xml" \
       SONAR_BUILD_IMAGE=example/image:1 DOTNET_ROOT="$tmp/sdk"
     for setting in "${@:2}"; do export "${setting?}"; done
     main
@@ -130,6 +134,8 @@ $tmp/analysers:$tmp/analysers:ro
 --volume
 $tmp/tool:$tmp/tool:ro
 --volume
+$tmp/settings.xml:$tmp/settings.xml:ro
+--volume
 $tmp/sdk:$tmp/sdk:ro
 --workdir
 $cwd
@@ -152,6 +158,8 @@ eq "fork: only the results are taken over" "./conf/0/FilesToAnalyze.txt
 ./out/0/output-cs/metrics.pb
 ./out/ucfg2/cs/0_1.ucfgs" "$(cd "$results" && find . -type f | LC_ALL=C sort)"
 eq "fork: the tree and the scanner's settings are as before" "" "$(cat "$tree/src/A.cs" "$results/conf/config.xml")"
+eq "fork: the build can write beside the targets in its home" "drwxrwxrwx" \
+  "$(ls -ld "$work/build/home/.local/share" | cut -c1-10)"
 eq "fork: global.json is not copied beside the scanner's files" "no" "$([[ -e "$cwd/global.json" ]] || echo no)"
 eq "fork: only sources in the tree are analysed" "$tree/src/A.cs
 $tree/src/B c.cs" "$(< "$results/conf/0/FilesToAnalyze.txt")"
@@ -159,6 +167,9 @@ eq "fork: the description of the project is written anew" "    <AnalysisResultFi
     <Property Name=\"sonar.cs.roslyn.reportFilePaths\">$results/out/0/Issues.json</Property>
     <Property Name=\"sonar.cs.analyzer.projectOutPaths\">$results/out/0</Property>" \
   "$(grep -E '<(Property|AnalysisResultFile) ' "$results/out/0/ProjectInfo.xml")"
+eq "fork: with the framework, without a value that is not plain" "  <Configuration>Debug</Configuration>
+  <TargetFramework>net10.0</TargetFramework>
+</ProjectInfo>" "$(tail -n 3 "$results/out/0/ProjectInfo.xml")"
 eq "fork: with the project's own values" "  <FullPath>$tree/src/Calc.csproj</FullPath>
   <ProjectGuid>25992608-e89f-4718-bcf7-7c6f4997bf40</ProjectGuid>
   <ProjectName>Calc</ProjectName>
@@ -195,13 +206,13 @@ for change in 's/Calc</Ca\&amp;lc</' 's/>Product</>Other</' 's/-7c6f4997bf40//' 
   refused "a project description changed by $change" "the build describes project 0 in an unusual way"
 done
 
-for name in SONAR_TREE SONAR_CWD SONAR_DOTNET_BIN SONAR_BUILD_DIR SONAR_BUILD_IMAGE DOTNET_ROOT; do
+for name in SONAR_TREE SONAR_CWD SONAR_DOTNET_BIN SONAR_SETTINGS_FILE SONAR_BUILD_DIR SONAR_BUILD_IMAGE DOTNET_ROOT; do
   run "" "$name="
   refused "$name is empty" "$name must be set"
 done
-for name in SONAR_TREE SONAR_CWD; do
+for name in SONAR_TREE SONAR_CWD SONAR_SETTINGS_FILE; do
   run "" "$name=$tmp/missing"
-  refused "$name does not exist" "$name must name an existing folder"
+  refused "$name does not exist" "$name must name an existing f"
 done
 run "" DOTNET_ROOT="$tmp/a:b"
 refused "a path that docker would split" "the build needs plain absolute paths"

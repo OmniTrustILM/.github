@@ -347,6 +347,7 @@ jobs:
         env:
           SONAR_DOTNET_BIN: ${{ runner.temp }}/sonar/dotnet/dotnet-sonarscanner
           SONAR_TREE: ${{ github.workspace }}
+          SONAR_SETTINGS_FILE: ${{ runner.temp }}/sonar/settings/SonarQube.Analysis.xml
           SONAR_CWD: ${{ runner.temp }}/sonar/cwd
           SONAR_TRUSTED: ${{ needs.decide.outputs.trusted }}
           SONAR_BUILD_DIR: ${{ runner.temp }}/sonar/build
