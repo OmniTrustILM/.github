@@ -19,6 +19,7 @@ on:
       - "config/**"
       - "templates/**"
       - ".github/workflows/action-tests.yml"
+      - ".github/workflows/charts-*.yml"
       - ".github/workflows/sonar.yml"
   pull_request:
 
