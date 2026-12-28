@@ -2,7 +2,7 @@ name: Sonar (reusable)
 
 # Sonar analysis of the default branch and of pull requests, forks included. The
 # workflow runs nothing of the analysed code itself; it only reads it. C# is the
-# exception, because the compiler analyses it: that code is built, a fork's in a
+# exception, because the compiler analyses it: that code is built, on Linux in a
 # container without secrets.
 #
 # Caller, in the repository's .github/workflows/sonar.yml:
@@ -44,9 +44,10 @@ name: Sonar (reusable)
 #   dotnet-version: "10.0.x"
 #   runs-on: windows-latest # only for code that does not build on Linux
 #
-# A C# repository hands over its coverage.opencover.xml files, and has its
-# settings in SonarQube.Analysis.xml instead of sonar-project.properties. Forks
-# are analysed on Linux only.
+# A C# repository has one solution in its root and its settings in
+# SonarQube.Analysis.xml instead of sonar-project.properties. It hands over its
+# coverage.opencover.xml files, made on the same kind of runner. Forks are
+# analysed on Linux only.
 
 on:
   workflow_call:

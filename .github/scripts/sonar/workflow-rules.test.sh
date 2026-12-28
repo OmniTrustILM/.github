@@ -121,7 +121,8 @@ workflow_checks() {
     | select(. != [["decide", "analyze"], "always() && !contains(fromJSON('\''[\"\", \"skip\"]'\''), needs.decide.outputs.decision)"])'
 
   check "report completes the check that decide created" '
-    [.jobs.decide.outputs.check_run, (.jobs.report.steps[]? | .env.SONAR_CHECK_RUN | values)]
+    [.jobs.decide.outputs.check_run, (.jobs.report.steps[]?
+      | select(.run == "bash \"$RUNNER_TEMP/sonar/scripts/report-status.sh\"") | .env.SONAR_CHECK_RUN)]
     | select(. != ["${{ steps.running.outputs.check_run }}", "${{ needs.decide.outputs.check_run }}"])'
 
   # The key of the app must never be on the runner that gets the files of a pull request.
@@ -186,6 +187,17 @@ workflow_checks() {
         ["run-scanner", "inputs.scanner == '\''cli'\''"], ["dotnet-begin", "inputs.scanner == '\''dotnet'\''"],
         ["dotnet-build", "inputs.scanner == '\''dotnet'\''"], ["dotnet-end", "inputs.scanner == '\''dotnet'\''"]
       ])'
+
+  check "each tool is installed for its scanner" '
+    [.jobs.analyze.steps[]?
+     | select(uses("sonarsource/") or uses("actions/setup-") or ((.run // "") | startswith("dotnet tool install")))
+     | .if]
+    | select(. != ["inputs.scanner == '\''cli'\''", "inputs.java-version != '\'''\''",
+        "inputs.scanner == '\''dotnet'\''", "inputs.scanner == '\''dotnet'\''"])'
+
+  check "every script learns from decide whether the code is trusted" '
+    [.jobs[]?.steps[]?.env | objects | select(has("SONAR_TRUSTED")) | .SONAR_TRUSTED]
+    | select(length != 6 or unique != ["${{ needs.decide.outputs.trusted }}"])'
 
   # Without an id, no later step can read an output of the scan.
   check "the steps with the token have no id" '

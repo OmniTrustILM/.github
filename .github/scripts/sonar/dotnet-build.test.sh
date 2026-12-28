@@ -61,14 +61,14 @@ XML
 info > "$tmp/info"
 touch "$tmp/settings.xml"
 
-# run <commands of the build> <name=value…> starts the script for a fork whose build writes one project and then runs
+# run <commands of the build> <name=value…> starts the script for a build that writes one project and then runs
 # the commands. Exit code in $rc; the folder of the run is $work.
 run() {
   local setting
   work="$tmp/run-$((++runs))"
   tree="$work/tree" cwd="$work/cwd" results="$work/cwd/.sonarqube"
   mkdir -p "$tree/src" "$results/conf" "$results/out"
-  touch "$tree/src/Calc.csproj" "$tree/src/A.cs" "$tree/src/B c.cs" "$tree/global.json" "$results/conf/config.xml"
+  touch "$tree/src/Calc.csproj" "$tree/src/A.cs" "$tree/src/B c.cs" "$tree/global.json" "$results/conf/config.xml" "$cwd/x" "$work/x.csproj"
   rm -f "$tmp/started"
   cat > "$tmp/build" << COMMANDS
 mkdir -p out/0/output-cs/Context out/ucfg2/cs conf/0
@@ -82,7 +82,7 @@ COMMANDS
   set +e
   (
     set -e
-    export PATH="$tmp/bin:$PATH" SONAR_TREE="$tree" SONAR_CWD="$cwd" SONAR_TRUSTED=false HOME="$tmp/home" \
+    export PATH="$tmp/bin:$PATH" SONAR_TREE="$tree" SONAR_CWD="$cwd" SONAR_TRUSTED=false RUNNER_OS=Linux HOME="$tmp/home" \
       SONAR_DOTNET_BIN="$tmp/tool/dotnet-sonarscanner" SONAR_BUILD_DIR="$work/build" SONAR_ANALYSERS="$tmp/analysers" \
       SONAR_SETTINGS_FILE="$tmp/settings.xml" \
       SONAR_BUILD_IMAGE=example/image:1 DOTNET_ROOT="$tmp/sdk"
@@ -93,25 +93,30 @@ COMMANDS
   set -e
 }
 
-# -- The repository's own code -----------------------------------------------
-run "" SONAR_TRUSTED=true SONAR_BUILD_DIR= DOTNET_ROOT=
-eq "own code: built on the runner, outside the tree, with its global.json" "0 $cwd
+# -- Windows -----------------------------------------------------------------
+run "" RUNNER_OS=Windows SONAR_TRUSTED=true SONAR_BUILD_DIR= DOTNET_ROOT=
+eq "Windows: built on the runner, outside the tree, with its global.json" "0 $cwd
 build
 $tree
 global.json" "$rc $(< "$tmp/started")"
 word="$(sed -n 's/^::stop-commands:://p' "$tmp/log")"
-eq "own code: what the build prints is no command" "Building the repository's own code
+eq "Windows: what the build prints is no command" "Building the repository's own code on the runner
 ::stop-commands::$word
 ::error::from the build
 
 ::$word::" "$(< "$tmp/log")"
-run "" SONAR_TRUSTED=true FAKE_EXIT=3
-eq "own code: a failed build fails the step" "3" "$rc"
+run "" RUNNER_OS=Windows SONAR_TRUSTED=true FAKE_EXIT=3
+eq "Windows: a failed build fails the step" "3" "$rc"
+for trusted in false TRUE ""; do
+  run "" RUNNER_OS=Windows SONAR_TRUSTED="$trusted"
+  refused "Windows, SONAR_TRUSTED is '$trusted'" "code from a fork is built on Linux only"
+  eq "Windows, SONAR_TRUSTED is '$trusted': nothing is built" "no" "$([[ -e "$tmp/started" ]] || echo no)"
+done
 
-# -- A fork ------------------------------------------------------------------
+# -- Linux -------------------------------------------------------------------
 run "echo changed > '../../tree/src/A.cs'; echo changed > conf/config.xml; touch conf/new.xml
   touch out/0/output-cs/other.txt out/0/output-cs/Context/Source.pb out/0/Telemetry.json out/new.json out/ucfg2/cs/x.lock"
-eq "fork: the call of docker" "0 run
+eq "the call of docker" "0 run
 --rm
 --user
 10001:10001
@@ -144,6 +149,8 @@ HOME=$tmp/home
 --env
 DOTNET_ROOT=$tmp/sdk
 --env
+PATH=$tmp/sdk:/usr/bin:/bin
+--env
 DOTNET_NOLOGO=true
 --env
 DOTNET_CLI_TELEMETRY_OPTOUT=true
@@ -151,31 +158,31 @@ example/image:1
 $tmp/sdk/dotnet
 build
 $tree" "$rc $(< "$tmp/started")"
-eq "fork: only the results are taken over" "./conf/0/FilesToAnalyze.txt
+eq "only the results are taken over" "./conf/0/FilesToAnalyze.txt
 ./conf/config.xml
 ./out/0/Issues.json
 ./out/0/ProjectInfo.xml
 ./out/0/output-cs/metrics.pb
 ./out/ucfg2/cs/0_1.ucfgs" "$(cd "$results" && find . -type f | LC_ALL=C sort)"
-eq "fork: the tree and the scanner's settings are as before" "" "$(cat "$tree/src/A.cs" "$results/conf/config.xml")"
-eq "fork: the build can write beside the targets in its home" "drwxrwxrwx" \
+eq "the tree and the scanner's settings are as before" "" "$(cat "$tree/src/A.cs" "$results/conf/config.xml")"
+eq "the build can write beside the targets in its home" "drwxrwxrwx" \
   "$(ls -ld "$work/build/home/.local/share" | cut -c1-10)"
-eq "fork: global.json is not copied beside the scanner's files" "no" "$([[ -e "$cwd/global.json" ]] || echo no)"
-eq "fork: only sources in the tree are analysed" "$tree/src/A.cs
+eq "global.json is not copied beside the scanner's files" "no" "$([[ -e "$cwd/global.json" ]] || echo no)"
+eq "only sources in the tree are analysed" "$tree/src/A.cs
 $tree/src/B c.cs" "$(< "$results/conf/0/FilesToAnalyze.txt")"
-eq "fork: the description of the project is written anew" "    <AnalysisResultFile Id=\"FilesToAnalyze\" Location=\"$results/conf/0/FilesToAnalyze.txt\" />
+eq "the description of the project is written anew" "    <AnalysisResultFile Id=\"FilesToAnalyze\" Location=\"$results/conf/0/FilesToAnalyze.txt\" />
     <Property Name=\"sonar.cs.roslyn.reportFilePaths\">$results/out/0/Issues.json</Property>
     <Property Name=\"sonar.cs.analyzer.projectOutPaths\">$results/out/0</Property>" \
   "$(grep -E '<(Property|AnalysisResultFile) ' "$results/out/0/ProjectInfo.xml")"
-eq "fork: with the framework, without a value that is not plain" "  <Configuration>Debug</Configuration>
+eq "with the framework, without a value that is not plain" "  <Configuration>Debug</Configuration>
   <TargetFramework>net10.0</TargetFramework>
 </ProjectInfo>" "$(tail -n 3 "$results/out/0/ProjectInfo.xml")"
-eq "fork: with the project's own values" "  <FullPath>$tree/src/Calc.csproj</FullPath>
+eq "with the project's own values" "  <FullPath>$tree/src/Calc.csproj</FullPath>
   <ProjectGuid>25992608-e89f-4718-bcf7-7c6f4997bf40</ProjectGuid>
   <ProjectName>Calc</ProjectName>
   <ProjectType>Product</ProjectType>" "$(grep -E '<(FullPath|Project(Name|Guid|Type))>' "$results/out/0/ProjectInfo.xml" | LC_ALL=C sort)"
 word="$(sed -n 's/^::stop-commands:://p' "$tmp/log")"
-eq "fork: what the build prints is no command" "::error::from the build
+eq "what the build prints is no command" "::error::from the build
 
 ::$word::
 Results of the build taken over, projects: 1" "$(sed '1,/^::stop/d' "$tmp/log")"
@@ -183,6 +190,16 @@ Results of the build taken over, projects: 1" "$(sed '1,/^::stop/d' "$tmp/log")"
 run "mkdir out/1; sed '/ProjectLanguage/d' out/0/ProjectInfo.xml > out/1/ProjectInfo.xml; rm -r conf/0"
 eq "a project that is not C# is left out, one without sources has an empty list" "0 0 yes" \
   "$rc $(cd "$results/out" && echo [0-9]*) $([[ -f "$results/conf/0/FilesToAnalyze.txt" && ! -s "$results/conf/0/FilesToAnalyze.txt" ]] && echo yes)"
+
+run "sed 's/>Calc</>Žluť (old)</; s/net10.0/net8.0/; s:src/Calc:src/Ž (old):' out/0/ProjectInfo.xml > x
+  mkdir -p out/1 out/2 out/0.Razor; mv x out/1/ProjectInfo.xml; cp out/0/*.xml out/0.Razor
+  sed 's/C#/VB/' out/0/ProjectInfo.xml > out/2/ProjectInfo.xml; touch '$tmp/run-$((runs + 1))/tree/src/Ž (old).csproj'"
+eq "several projects: each C# one is taken over, with its framework" "0 0 1 net10.0 net8.0" \
+  "$rc $(cd "$results/out" && echo [0-9]*) $(sed -n 's:.*<TargetFramework>\(.*\)<.*:\1:p' "$results"/out/*/ProjectInfo.xml | xargs)"
+eq "a name may have other letters and brackets" "  <ProjectName>Žluť (old)</ProjectName>" \
+  "$(grep '<ProjectName>' "$results/out/1/ProjectInfo.xml")"
+eq "results of another kind are named in the log" "Results left out: 0.Razor
+Project 2 is not C#, left out" "$(grep 'left out' "$tmp/log")"
 
 # -- Refusals ----------------------------------------------------------------
 run "exit 1"
@@ -199,10 +216,12 @@ refused "a pipe among the results" "the build must leave only files and folders"
 run "" SONAR_MAX_INPUT_BYTES=10
 refused "too many bytes" "the build left "
 run "mv out/0 out/00000000"
-refused "a project with an unusual number" "the build left a project with an unusual number"
+refused "only a project with an unusual number" "the build left no C# project"
+run "cd ..; mv .sonarqube moved; ln -s moved .sonarqube"
+refused "a link in place of the results" "the build must leave the folder .sonarqube"
 for change in 's/Calc</Ca\&amp;lc</' 's/>Product</>Other</' 's/-7c6f4997bf40//' 's/>false</>maybe</' \
-  's:/src/Calc.csproj:/../x:' 's:<FullPath>.*<:<FullPath>/etc/passwd<:' '/ProjectName/p' '/FullPath/d'; do
-  run "sed '$change' out/0/ProjectInfo.xml > x; mv x out/0/ProjectInfo.xml"
+  's:/src/Calc.csproj:/../x.csproj:' 's/25992608-e89f/25992608e89f-/' 's:.*ProjectName.*:&@  <ProjectName></ProjectName>:' 's:<FullPath>.*<:<FullPath>/etc/passwd<:' '/ProjectName/p' '/FullPath/d'; do
+  run "sed '$change' out/0/ProjectInfo.xml | tr @ '\n' > x; mv x out/0/ProjectInfo.xml"
   refused "a project description changed by $change" "the build describes project 0 in an unusual way"
 done
 

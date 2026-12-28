@@ -22,7 +22,7 @@ main() {
   local -a start
   require_env SONAR_DOTNET_BIN SONAR_TREE SONAR_CWD SONAR_TOKEN
   tree="$(cd "$SONAR_TREE" && pwd -P)" || fail "SONAR_TREE must name an existing folder"
-  # The scanner takes the token only as an argument. A fork's build, which could read it, has ended with its container.
+  # The scanner takes the token only as an argument. The container of the build, which could read it, has ended.
   start=("$SONAR_DOTNET_BIN" end "/d:sonar.token=$SONAR_TOKEN")
   if [[ "${SONAR_TRUSTED:-}" != true ]]; then
     require_env SONAR_FORK_PATH DOTNET_ROOT HOME

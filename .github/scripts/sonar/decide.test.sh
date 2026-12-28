@@ -365,11 +365,11 @@ run
 decided "a branch tip here, 11 artifacts" "trusted=false reason=commit-of-this-repository decision=skip"
 
 artifacts 0
-run SONAR_RUNS_ON=windows-latest
+run SONAR_SCANNER=dotnet SONAR_RUNS_ON=windows-latest
 decided "no inputs, a fork on Windows" "trusted=false reason=no-inputs decision=skip"
 
 pulls "$(pull 7 rel#ease)"
-run SONAR_RUNS_ON=windows-latest
+run SONAR_SCANNER=dotnet SONAR_RUNS_ON=windows-latest
 decided "a fork on Windows, unusual base branch" "trusted=false reason=fork-needs-linux decision=unsupported"
 
 pulls "$(pull 7 rel#ease)"
@@ -393,7 +393,7 @@ for name in SONAR_HEAD_BRANCH SONAR_HEAD_REPO SONAR_HEAD_REPO_ID; do
 done
 
 for setting in SONAR_HEAD_SHA=0123abc SONAR_RUN_ID=42/x SONAR_RUN_ID=x/42 SONAR_MAX_INPUT_BYTES=2GB \
-  SONAR_SCANNER=gradle SONAR_HEAD_REPO=forker "SONAR_HEAD_REPO=forker/widget&x" "SONAR_HEAD_REPO=x&forker/widget"; do
+  SONAR_SCANNER=gradle SONAR_RUNS_ON=windows-latest SONAR_HEAD_REPO=forker "SONAR_HEAD_REPO=forker/widget&x" "SONAR_HEAD_REPO=x&forker/widget"; do
   run "$setting"
   refused "malformed $setting" "${setting%%=*} must be"
   eq "malformed $setting: asks nothing" "" "$(< "$tmp/calls")"

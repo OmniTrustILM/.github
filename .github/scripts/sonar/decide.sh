@@ -150,6 +150,8 @@ check_environment() {
     fail "SONAR_MAX_INPUT_BYTES must be a number, got $(shown "$SONAR_MAX_INPUT_BYTES")"
   [[ "$SONAR_SCANNER" == cli || "$SONAR_SCANNER" == dotnet ]] ||
     fail "SONAR_SCANNER must be cli or dotnet, got $(shown "$SONAR_SCANNER")"
+  [[ "$SONAR_SCANNER" == dotnet || "$SONAR_RUNS_ON" == ubuntu-* ]] ||
+    fail "SONAR_RUNS_ON must be a Linux runner for the scanner cli, got $(shown "$SONAR_RUNS_ON")"
   [[ -z "$SONAR_HEAD_REPO" ]] || is_repository "$SONAR_HEAD_REPO" ||
     fail "SONAR_HEAD_REPO must be owner/name or empty, got $(shown "$SONAR_HEAD_REPO")"
 }
