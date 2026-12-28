@@ -59,6 +59,7 @@ infra:
   - ansible-role-postgres
   - ansible-role-rke2
   - ansible-role-systemd-timesyncd
+  - api-gateway-kong
   - appliance
   - appliance-tools
   - debian-repository
@@ -66,6 +67,8 @@ infra:
   - helm-charts
   - keycloak-optimized
   - keycloak-theme
+  - messaging-rabbitmq
+  - pg-bouncer
   - saas-infrastructure
   - saas-provisioning
   - saas-shared-infrastructure
