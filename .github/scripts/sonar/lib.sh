@@ -35,5 +35,17 @@ set_output() {
   echo "$1=$2" >> "$GITHUB_OUTPUT" || fail "cannot write output $1"
 }
 
+# run_as_text <command…> runs the command so that the runner takes nothing it prints for a command of its own, and returns
+# its exit code.
+run_as_text() {
+  local word code=0
+  printf -v word '%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM"
+  echo "::stop-commands::$word"
+  "$@" 2>&1 || code=$?
+  # The line break in front ends a last line that the command left open.
+  printf '\n::%s::\n' "$word"
+  return "$code"
+}
+
 # The scripts reach GitHub's API only through this function, so a test can replace it.
 api() { gh api "$@"; }

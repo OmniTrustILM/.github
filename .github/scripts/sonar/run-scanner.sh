@@ -36,7 +36,7 @@ make_fork_path() {
 }
 
 main() {
-  local tree origin word code=0
+  local tree origin code=0
   local -a start
   require_env SONAR_SCANNER_BIN SONAR_SETTINGS_FILE SONAR_TREE SONAR_CWD SONAR_TOKEN
   [[ -f "$SONAR_SCANNER_BIN" ]] || fail "SONAR_SCANNER_BIN must name an existing file"
@@ -65,12 +65,8 @@ main() {
 
   # This one is for this script only; the scanner takes every variable named SONAR_SCANNER_… for a setting of its own.
   export -n SONAR_SCANNER_BIN
-  printf -v word '%08x%08x%08x%08x' "$SRANDOM" "$SRANDOM" "$SRANDOM" "$SRANDOM"
   echo "Starting the scanner for $origin"
-  echo "::stop-commands::$word"
-  "${start[@]}" 2>&1 || code=$?
-  # The line break in front ends a last line that the scanner left open.
-  printf '\n::%s::\n' "$word"
+  run_as_text "${start[@]}" || code=$?
   echo "The scanner ended with exit code $code"
   return "$code"
 }

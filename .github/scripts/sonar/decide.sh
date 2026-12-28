@@ -6,7 +6,7 @@
 # The decision is
 #   analyse      reason ok
 #   skip         there is nothing to analyse, the reason says why
-#   unsupported  the scanner has to build the code, and the code is a fork's
+#   unsupported  the code is a fork's, and the analysis does not run on Linux
 #   refuse       the base branch or the artifacts with the inputs are out of bounds
 # and each of them exits 0. A wrong environment, a failing call and an unusable answer exit 1 and write no output.
 #
@@ -14,7 +14,8 @@
 #        SONAR_EVENT, SONAR_RUN_ID, SONAR_HEAD_SHA (of the finished run),
 #        SONAR_HEAD_BRANCH, SONAR_HEAD_REPO, SONAR_HEAD_REPO_ID (of the finished run; empty when GitHub no longer
 #        knows the repository), SONAR_BASE_REPO_ID, SONAR_DEFAULT_BRANCH (of this repository),
-#        SONAR_SCANNER (cli|dotnet), SONAR_MAX_INPUT_BYTES (default 2147483648)
+#        SONAR_SCANNER (cli|dotnet), SONAR_RUNS_ON (the runner of the analysis),
+#        SONAR_MAX_INPUT_BYTES (default 2147483648)
 # Writes: trusted, event, pr_number, pr_base, pr_branch, reason and, last, decision to $GITHUB_OUTPUT; those without
 #         a value are left out
 set -euo pipefail
@@ -120,8 +121,8 @@ decide_inputs() {
 
   if (( input_count == 0 && unlisted <= 0 )); then
     result skip no-inputs
-  elif [[ "$trusted" != true && "$SONAR_SCANNER" == dotnet ]]; then
-    result unsupported fork-needs-build
+  elif [[ "$trusted" != true && "$SONAR_RUNS_ON" != ubuntu-* ]]; then
+    result unsupported fork-needs-linux
   elif [[ "$event" == pull_request && -z "$pr_base" ]]; then
     result refuse unusual-base-branch
   elif (( input_count > 10 || unlisted > 0 )); then
@@ -136,7 +137,7 @@ decide_inputs() {
 check_environment() {
   local name
   require_env GH_TOKEN GITHUB_REPOSITORY GITHUB_OUTPUT SONAR_EVENT SONAR_HEAD_SHA SONAR_BASE_REPO_ID \
-    SONAR_DEFAULT_BRANCH SONAR_RUN_ID SONAR_SCANNER
+    SONAR_DEFAULT_BRANCH SONAR_RUN_ID SONAR_SCANNER SONAR_RUNS_ON
   for name in SONAR_HEAD_BRANCH SONAR_HEAD_REPO SONAR_HEAD_REPO_ID; do
     [[ -v "$name" ]] || fail "$name must be set, even when it is empty"
   done

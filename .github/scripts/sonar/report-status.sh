@@ -33,7 +33,7 @@ status_for() {
           "got $(shown "$3")" ;;
       esac
       ;;
-    unsupported) echo "action_required|Not analysed: C# needs a build, and code from a fork is not built here" ;;
+    unsupported) echo "action_required|Not analysed: code from a fork is analysed on Linux only" ;;
     refuse)
       case "$2" in
         too-many-inputs) echo "failure|Not analysed: more than 10 handed-over artifacts" ;;

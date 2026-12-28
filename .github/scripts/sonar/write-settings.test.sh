@@ -94,12 +94,10 @@ fork=("${pull[@]}" SONAR_TRUSTED=false SONAR_HEAD_SHA="$forked")
 owned() {
   cat << LINES
 sonar.host.url=https://sonarcloud.io
-sonar.organization=example-org
 sonar.scm.revision=$1
 sonar.qualitygate.wait=true
 sonar.scanner.autoconfig.enabled=false
 sonar.rust.clippy.enabled=false
-sonar.working.directory=$out/work
 LINES
 }
 pull_lines="sonar.pullrequest.key=7
@@ -107,6 +105,7 @@ sonar.pullrequest.branch=topic
 sonar.pullrequest.base=release/1.0
 sonar.pullrequest.provider=github
 sonar.pullrequest.github.repository=example/widget"
+cli_lines() { printf '%s\n' "sonar.organization=example-org" "sonar.working.directory=$out/work"; }
 
 run
 eq "push, without any pull request value: the whole file" "0 sonar.projectKey=release
@@ -115,6 +114,7 @@ sonar.sources=src
 
 $(owned "$release")
 sonar.branch.name=main
+$(cli_lines)
 sonar.projectVersion=2.21.0" "$rc $(< "$file")"
 eq "push: the log has the commit and the version, not the file" "Settings of the repository: commit $release, code: own
 Project version: 2.21.0" "$(< "$tmp/log")"
@@ -127,7 +127,8 @@ sonar.sources=src
 
 
 $(owned "$release")
-$pull_lines" "$rc $(< "$file")"
+$pull_lines
+$(cli_lines)" "$rc $(< "$file")"
 
 run "${fork[@]}" SONAR_JDK_HOME=/opt/jdk-21
 eq "fork pull request with a JDK: the whole file" "0 sonar.projectKey=default-branch
@@ -136,6 +137,7 @@ eq "fork pull request with a JDK: the whole file" "0 sonar.projectKey=default-br
 $(owned "$forked")
 $pull_lines
 sonar.sca.enabled=false
+$(cli_lines)
 sonar.java.jdkHome=/opt/jdk-21" "$rc $(< "$file")"
 eq "fork: the log has the commit of the default branch" \
   "Settings of the repository: commit $default, code: fork" "$(< "$tmp/log")"

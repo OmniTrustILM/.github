@@ -88,9 +88,9 @@ row analyse ok cancelled "cancelled|The analysis was cancelled"
 row analyse ok skipped "cancelled|The analysis was cancelled"
 row analyse "" success "success|Analysed"
 
-row unsupported fork-needs-build skipped \
-  "action_required|Not analysed: C# needs a build, and code from a fork is not built here"
-row unsupported "" "" "action_required|Not analysed: C# needs a build, and code from a fork is not built here"
+row unsupported fork-needs-linux skipped \
+  "action_required|Not analysed: code from a fork is analysed on Linux only"
+row unsupported "" "" "action_required|Not analysed: code from a fork is analysed on Linux only"
 
 row refuse too-many-inputs skipped "failure|Not analysed: more than 10 handed-over artifacts"
 row refuse inputs-too-large skipped "failure|Not analysed: the handed-over files are too large"

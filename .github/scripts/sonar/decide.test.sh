@@ -97,7 +97,7 @@ with() {
   local setting
   export GH_TOKEN=unused GITHUB_REPOSITORY=example/widget GITHUB_OUTPUT="$tmp/output" SONAR_EVENT=pull_request \
     SONAR_HEAD_SHA="$sha" SONAR_HEAD_BRANCH=topic SONAR_HEAD_REPO=forker/widget SONAR_HEAD_REPO_ID=2222 \
-    SONAR_BASE_REPO_ID=1111 SONAR_DEFAULT_BRANCH=main SONAR_RUN_ID=42 SONAR_SCANNER=cli
+    SONAR_BASE_REPO_ID=1111 SONAR_DEFAULT_BRANCH=main SONAR_RUN_ID=42 SONAR_SCANNER=cli SONAR_RUNS_ON=ubuntu-latest
   unset SONAR_MAX_INPUT_BYTES
   for setting in "$@"; do
     if [[ "$setting" == *=* ]]; then export "${setting?}"; else unset "$setting"; fi
@@ -147,8 +147,8 @@ decided "the default branch is URL-encoded in the call" "trusted=true reason=ok 
 default=repo%2F%7Bbranch%7D run "${push[@]}" "SONAR_DEFAULT_BRANCH=repo/{branch}" "SONAR_HEAD_BRANCH=repo/{branch}"
 decided "default branch repo/{branch} is no placeholder for gh" "trusted=true reason=ok decision=analyse"
 
-run "${push[@]}" SONAR_SCANNER=dotnet
-decided "push with dotnet" "trusted=true reason=ok decision=analyse"
+run "${push[@]}" SONAR_SCANNER=dotnet SONAR_RUNS_ON=windows-latest
+decided "push with dotnet on Windows" "trusted=true reason=ok decision=analyse"
 
 # -- Pull requests of this repository ----------------------------------------
 pulls "$(pull 7 main example 1111)"
@@ -166,8 +166,8 @@ eq "own pull request: does not ask whether the commit is a branch tip" \
 repos/example/widget/actions/runs/42/artifacts?per_page=100" "$(< "$tmp/calls")"
 
 pulls "$(pull 7 main example 1111)"
-query=example%3Atopic run "${own[@]}" SONAR_SCANNER=dotnet
-decided "own branch with dotnet" "trusted=true reason=ok decision=analyse"
+query=example%3Atopic run "${own[@]}" SONAR_SCANNER=dotnet SONAR_RUNS_ON=windows-latest
+decided "own branch with dotnet on Windows" "trusted=true reason=ok decision=analyse"
 
 # -- Pull requests of a fork -------------------------------------------------
 run
@@ -208,7 +208,9 @@ decided "fork pull request whose commit is a branch tip here" \
   "trusted=false reason=commit-of-this-repository decision=skip"
 
 run SONAR_SCANNER=dotnet
-decided "fork with dotnet" "trusted=false reason=fork-needs-build decision=unsupported"
+decided "fork with dotnet" "trusted=false reason=ok decision=analyse"
+run SONAR_SCANNER=dotnet SONAR_RUNS_ON=windows-latest
+decided "fork on Windows" "trusted=false reason=fork-needs-linux decision=unsupported"
 has "an unsupported pull request is a notice" "::notice::Decision: unsupported" "$(< "$tmp/log")"
 
 # -- Finding the pull request ------------------------------------------------
@@ -363,12 +365,12 @@ run
 decided "a branch tip here, 11 artifacts" "trusted=false reason=commit-of-this-repository decision=skip"
 
 artifacts 0
-run SONAR_SCANNER=dotnet
-decided "no inputs, a fork with dotnet" "trusted=false reason=no-inputs decision=skip"
+run SONAR_RUNS_ON=windows-latest
+decided "no inputs, a fork on Windows" "trusted=false reason=no-inputs decision=skip"
 
 pulls "$(pull 7 rel#ease)"
-run SONAR_SCANNER=dotnet
-decided "a fork with dotnet, unusual base branch" "trusted=false reason=fork-needs-build decision=unsupported"
+run SONAR_RUNS_ON=windows-latest
+decided "a fork on Windows, unusual base branch" "trusted=false reason=fork-needs-linux decision=unsupported"
 
 pulls "$(pull 7 rel#ease)"
 artifacts 11 "$(several 11 sonar-input 100)"
@@ -381,7 +383,7 @@ decided "11 artifacts, too many bytes" "trusted=false reason=too-many-inputs dec
 
 # -- Failures: exit 1, and nothing is written --------------------------------
 for name in GH_TOKEN GITHUB_REPOSITORY GITHUB_OUTPUT SONAR_EVENT SONAR_HEAD_SHA SONAR_BASE_REPO_ID \
-  SONAR_DEFAULT_BRANCH SONAR_RUN_ID SONAR_SCANNER; do
+  SONAR_DEFAULT_BRANCH SONAR_RUN_ID SONAR_SCANNER SONAR_RUNS_ON; do
   run "$name="
   refused "$name is empty" "$name must be set"
 done

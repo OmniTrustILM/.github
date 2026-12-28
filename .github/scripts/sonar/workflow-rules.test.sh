@@ -68,8 +68,13 @@ common_checks() {
 }
 
 workflow_checks() {
-  check "the inputs are java-version and organization" '
-    (.on.workflow_call.inputs // {} | keys) | select(. != ["java-version", "organization"])'
+  check "the inputs, each a text that may be left out" '
+    (.on.workflow_call.inputs // {} | map_values([.required, .type, .default]))
+    | select(. != {
+        "java-version": [false, "string", ""], "organization": [false, "string", "ilm"],
+        "scanner": [false, "string", "cli"], "project-key": [false, "string", ""],
+        "dotnet-version": [false, "string", ""], "runs-on": [false, "string", "ubuntu-latest"]
+      })'
 
   check "jobs are decide, analyze and report" '
     (.jobs // {} | keys) | select(. != ["analyze", "decide", "report"])'
@@ -99,10 +104,10 @@ workflow_checks() {
        elif has("concurrency") then "on decide"
        else empty end)'
 
-  check "decide.sh is told the scanner cli" '
+  check "decide.sh is told the scanner and the runner" '
     [.jobs.decide.steps[]?
-     | select(.run == "bash \"$RUNNER_TEMP/sonar/scripts/decide.sh\"") | .env.SONAR_SCANNER]
-    | select(. != ["cli"])'
+     | select(.run == "bash \"$RUNNER_TEMP/sonar/scripts/decide.sh\"") | .env | [.SONAR_SCANNER, .SONAR_RUNS_ON]]
+    | select(. != [["${{ inputs.scanner }}", "${{ inputs.runs-on }}"]])'
 
   check "decide shows that the analysis is running, and only then" '
     [.jobs.decide.steps[]?
@@ -133,8 +138,9 @@ workflow_checks() {
     [.jobs[]?.steps[]? | select(.run == "bash \"$RUNNER_TEMP/sonar/scripts/report-status.sh\"") | .env.GH_TOKEN]
     | select(. != ["${{ steps.app.outputs.token }}", "${{ steps.app.outputs.token }}"])'
 
-  check "analyze runs on ubuntu-latest" '
-    .jobs.analyze["runs-on"] | select(. != "ubuntu-latest")'
+  check "analyze runs on the chosen runner, the other jobs on ubuntu-latest" '
+    .jobs // {} | map_values(.["runs-on"])
+    | select(. != {"decide": "ubuntu-latest", "analyze": "${{ inputs.runs-on }}", "report": "ubuntu-latest"})'
 
   check "concurrency of analyze" '
     .jobs.analyze.concurrency
@@ -160,23 +166,29 @@ workflow_checks() {
         ({$sum, $job} | select(($job | type) != "number" or $sum >= $job))
       end'
 
-  check "only the scan step gets the token" '
+  check "only the steps of the scanners get the token, never the build" '
     ([.jobs // {} | to_entries[] | .key as $job | .value.steps[]?
       | select(.env | objects | has("SONAR_TOKEN"))
       | [$job, .run // title, .env.SONAR_TOKEN]]
-     | select(. != [[
-         "analyze",
-         "bash \"$RUNNER_TEMP/sonar/scripts/run-scanner.sh\"",
-         "${{ secrets.SONAR_TOKEN }}"
-       ]])
+     | select(. != [("run-scanner", "dotnet-begin", "dotnet-end")
+         | ["analyze", "bash \"$RUNNER_TEMP/sonar/scripts/\(.).sh\"", "${{ secrets.SONAR_TOKEN }}"]])
      | {steps_with_token: .}),
     ([.. | strings | select(test("\\bsecrets\\b"; "i"))] | sort
-     | select(. != (["SONAR_TOKEN", "SONAR_GH_APP_ID", "SONAR_GH_APP_ID", "SONAR_GH_APP_PRIVATE_KEY",
+     | select(. != (["SONAR_TOKEN", "SONAR_TOKEN", "SONAR_TOKEN", "SONAR_GH_APP_ID", "SONAR_GH_APP_ID", "SONAR_GH_APP_PRIVATE_KEY",
          "SONAR_GH_APP_PRIVATE_KEY"] | map("${{ secrets." + . + " }}") | sort))
      | {values_with_secrets: .})'
 
+  check "each step of a scanner runs only for it, in this order" '
+    def step: (.run // "") | capture("\\Abash \"\\$RUNNER_TEMP/sonar/scripts/(?<name>[a-z-]+)\\.sh\"\\z") | .name;
+    [.jobs.analyze.steps[]? | .if as $if | step | [., $if]]
+    | select(. != [
+        ["prepare-tree", null], ["write-settings", "inputs.scanner == '\''cli'\''"],
+        ["run-scanner", "inputs.scanner == '\''cli'\''"], ["dotnet-begin", "inputs.scanner == '\''dotnet'\''"],
+        ["dotnet-build", "inputs.scanner == '\''dotnet'\''"], ["dotnet-end", "inputs.scanner == '\''dotnet'\''"]
+      ])'
+
   # Without an id, no later step can read an output of the scan.
-  check "the scan step has no id" '
+  check "the steps with the token have no id" '
     [.jobs[]?.steps[]? | select(.env | objects | has("SONAR_TOKEN"))]
     | if . == [] then "no step with SONAR_TOKEN" else .[] | select(has("id")) | title end'
 
@@ -227,11 +239,12 @@ workflow_checks() {
   local folders='{
     "SONAR_TREE": "${{ github.workspace }}",
     "SONAR_INPUTS": "${{ runner.temp }}/sonar/inputs",
-    "SONAR_SETTINGS_FILE": "${{ runner.temp }}/sonar/settings/sonar-project.properties",
     "SONAR_WORK_DIR": "${{ runner.temp }}/sonar/work",
     "SONAR_CWD": "${{ runner.temp }}/sonar/cwd",
     "SONAR_FORK_PATH": "${{ runner.temp }}/sonar/bin",
-    "SONAR_FORK_HOME": "${{ runner.temp }}/sonar/home"
+    "SONAR_FORK_HOME": "${{ runner.temp }}/sonar/home",
+    "SONAR_BUILD_DIR": "${{ runner.temp }}/sonar/build",
+    "SONAR_DOTNET_BIN": "${{ runner.temp }}/sonar/dotnet/dotnet-sonarscanner"
   }'
 
   check "analyze keeps its folders apart" "$folders"' as $folders
@@ -240,6 +253,11 @@ workflow_checks() {
     | [$envs[] | select(has($folder.key)) | .[$folder.key]]
     | select(. == [] or any(.[]; . != $folder.value))
     | {($folder.key): .}'
+
+  check "the settings files have a folder of their own" '
+    [.jobs.analyze.steps[]?.env | objects | .SONAR_SETTINGS_FILE | values] | unique
+    | select(. != [("SonarQube.Analysis.xml", "sonar-project.properties")
+        | "${{ runner.temp }}/sonar/settings/" + .])'
 
   check "the files are downloaded into the inputs folder" "$folders"' as $folders
     | [.jobs.analyze.steps[]? | select(uses("actions/download-artifact@")) | .with.path]

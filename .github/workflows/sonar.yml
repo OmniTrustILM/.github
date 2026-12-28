@@ -1,7 +1,9 @@
 name: Sonar (reusable)
 
 # Sonar analysis of the default branch and of pull requests, forks included. The
-# workflow runs nothing of the analysed code itself; it only reads it.
+# workflow runs nothing of the analysed code itself; it only reads it. C# is the
+# exception, because the compiler analyses it: that code is built, a fork's in a
+# container without secrets.
 #
 # Caller, in the repository's .github/workflows/sonar.yml:
 #
@@ -37,6 +39,14 @@ name: Sonar (reusable)
 #
 #   java-version: "21" # Java code
 #   organization: my-organization # a project outside the default organization
+#   scanner: dotnet # C# code, with the three inputs below
+#   project-key: my-project # the SonarCloud project
+#   dotnet-version: "10.0.x"
+#   runs-on: windows-latest # only for code that does not build on Linux
+#
+# A C# repository hands over its coverage.opencover.xml files, and has its
+# settings in SonarQube.Analysis.xml instead of sonar-project.properties. Forks
+# are analysed on Linux only.
 
 on:
   workflow_call:
@@ -51,6 +61,26 @@ on:
         required: false
         type: string
         default: ilm
+      scanner:
+        description: "cli, or dotnet for C# code"
+        required: false
+        type: string
+        default: cli
+      project-key:
+        description: "SonarCloud project, for the scanner dotnet"
+        required: false
+        type: string
+        default: ""
+      dotnet-version:
+        description: ".NET SDK of the project, for the scanner dotnet"
+        required: false
+        type: string
+        default: ""
+      runs-on:
+        description: "Runner of the analysis; forks are analysed on Linux only"
+        required: false
+        type: string
+        default: ubuntu-latest
     secrets:
       SONAR_TOKEN:
         description: "SonarCloud token that may analyse the project"
@@ -119,7 +149,8 @@ jobs:
           SONAR_BASE_REPO_ID: ${{ github.event.repository.id }}
           SONAR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           SONAR_RUN_ID: ${{ github.event.workflow_run.id }}
-          SONAR_SCANNER: cli
+          SONAR_SCANNER: ${{ inputs.scanner }}
+          SONAR_RUNS_ON: ${{ inputs.runs-on }}
         run: bash "$RUNNER_TEMP/sonar/scripts/decide.sh"
 
       # The key of the app is used in this job and in report, never in analyze,
@@ -152,10 +183,10 @@ jobs:
     name: Analyze
     needs: decide
     if: needs.decide.outputs.decision == 'analyse'
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runs-on }}
     # The limits of the steps add up to less than this one: a step that runs
     # out of time fails the analysis, while a job that does ends as cancelled.
-    timeout-minutes: 45
+    timeout-minutes: 100
     permissions:
       actions: read
       contents: read
@@ -190,12 +221,14 @@ jobs:
 
       # Every tool is installed before the first file of a pull request arrives.
       - name: Install the scanner
+        if: inputs.scanner == 'cli'
         timeout-minutes: 3
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         with:
           args: --version
 
       - name: Store the path of the scanner
+        if: inputs.scanner == 'cli'
         timeout-minutes: 1
         id: scanner
         run: |
@@ -210,6 +243,20 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ inputs.java-version }}
+
+      - name: Install the .NET SDK
+        if: inputs.scanner == 'dotnet'
+        timeout-minutes: 5
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: ${{ inputs.dotnet-version }}
+
+      - name: Install the scanner for .NET
+        if: inputs.scanner == 'dotnet'
+        timeout-minutes: 3
+        env:
+          SONARSCANNER_VERSION: 12.2.0
+        run: dotnet tool install --tool-path "$RUNNER_TEMP/sonar/dotnet" dotnet-sonarscanner --version "$SONARSCANNER_VERSION"
 
       - name: Download the handed-over files
         timeout-minutes: 3
@@ -242,6 +289,7 @@ jobs:
         run: bash "$RUNNER_TEMP/sonar/scripts/prepare-tree.sh"
 
       - name: Write the scanner settings
+        if: inputs.scanner == 'cli'
         timeout-minutes: 1
         env:
           SONAR_TREE: ${{ github.workspace }}
@@ -259,6 +307,7 @@ jobs:
         run: bash "$RUNNER_TEMP/sonar/scripts/write-settings.sh"
 
       - name: Scan
+        if: inputs.scanner == 'cli'
         timeout-minutes: 20
         env:
           SONAR_SCANNER_BIN: ${{ steps.scanner.outputs.path }}
@@ -270,6 +319,51 @@ jobs:
           SONAR_FORK_HOME: ${{ runner.temp }}/sonar/home
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: bash "$RUNNER_TEMP/sonar/scripts/run-scanner.sh"
+
+      - name: Begin the .NET scan
+        if: inputs.scanner == 'dotnet'
+        timeout-minutes: 5
+        env:
+          SONAR_DOTNET_BIN: ${{ runner.temp }}/sonar/dotnet/dotnet-sonarscanner
+          SONAR_TREE: ${{ github.workspace }}
+          SONAR_SETTINGS_FILE: ${{ runner.temp }}/sonar/settings/SonarQube.Analysis.xml
+          SONAR_CWD: ${{ runner.temp }}/sonar/cwd
+          SONAR_TRUSTED: ${{ needs.decide.outputs.trusted }}
+          SONAR_EVENT: ${{ needs.decide.outputs.event }}
+          SONAR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          SONAR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SONAR_PR_NUMBER: ${{ needs.decide.outputs.pr_number }}
+          SONAR_PR_BRANCH: ${{ needs.decide.outputs.pr_branch }}
+          SONAR_PR_BASE: ${{ needs.decide.outputs.pr_base }}
+          SONAR_ORGANIZATION: ${{ inputs.organization }}
+          SONAR_PROJECT_KEY: ${{ inputs.project-key }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: bash "$RUNNER_TEMP/sonar/scripts/dotnet-begin.sh"
+
+      # The only step that runs code of the repository. It gets no secret.
+      - name: Build the C# code
+        if: inputs.scanner == 'dotnet'
+        timeout-minutes: 15
+        env:
+          SONAR_DOTNET_BIN: ${{ runner.temp }}/sonar/dotnet/dotnet-sonarscanner
+          SONAR_TREE: ${{ github.workspace }}
+          SONAR_CWD: ${{ runner.temp }}/sonar/cwd
+          SONAR_TRUSTED: ${{ needs.decide.outputs.trusted }}
+          SONAR_BUILD_DIR: ${{ runner.temp }}/sonar/build
+          SONAR_BUILD_IMAGE: mcr.microsoft.com/dotnet/runtime-deps:10.0@sha256:14ef568e29509363c849d0817d7cce71220d0c8b14d30911546320c956c09329
+        run: bash "$RUNNER_TEMP/sonar/scripts/dotnet-build.sh"
+
+      - name: End the .NET scan
+        if: inputs.scanner == 'dotnet'
+        timeout-minutes: 20
+        env:
+          SONAR_DOTNET_BIN: ${{ runner.temp }}/sonar/dotnet/dotnet-sonarscanner
+          SONAR_TREE: ${{ github.workspace }}
+          SONAR_CWD: ${{ runner.temp }}/sonar/cwd
+          SONAR_TRUSTED: ${{ needs.decide.outputs.trusted }}
+          SONAR_FORK_PATH: ${{ runner.temp }}/sonar/bin
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: bash "$RUNNER_TEMP/sonar/scripts/dotnet-end.sh"
 
   report:
     name: Report

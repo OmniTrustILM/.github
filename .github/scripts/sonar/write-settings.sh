@@ -17,7 +17,7 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-# repository_settings prints the repository's file as it is. Its log line goes to stderr, because stdout is the file.
+# repository_settings <file> prints the repository's file as it is. Its log line goes to stderr, because stdout is the file.
 # The default branch is named in full: a tag or a branch called origin/main would win over the short form.
 repository_settings() {
   local code=own revision="$SONAR_HEAD_SHA" commit
@@ -25,8 +25,7 @@ repository_settings() {
   commit="$(git -C "$SONAR_TREE" rev-parse --verify --quiet "$revision^{commit}")" ||
     fail "the checkout must hold $revision"
   echo "Settings of the repository: commit $commit, code: $code" >&2
-  git -C "$SONAR_TREE" show "$commit:sonar-project.properties" ||
-    fail "commit $commit must hold a sonar-project.properties"
+  git -C "$SONAR_TREE" show "$commit:$1" || fail "commit $commit must hold a $1"
 }
 
 # has_key <file> <key> tells whether a line sets the key, in the usual forms of the properties format: blanks may stand
@@ -47,15 +46,13 @@ setting() {
   echo "$1=$2"
 }
 
-# owned_settings [<version>] prints the lines that this workflow owns.
+# owned_settings prints the lines that this workflow owns for every scanner.
 owned_settings() {
   echo "sonar.host.url=https://sonarcloud.io"
-  setting sonar.organization "$SONAR_ORGANIZATION"
   setting sonar.scm.revision "$SONAR_HEAD_SHA"
   echo "sonar.qualitygate.wait=true"
   echo "sonar.scanner.autoconfig.enabled=false"
   echo "sonar.rust.clippy.enabled=false"
-  setting sonar.working.directory "$SONAR_WORK_DIR"
   if [[ "$SONAR_EVENT" == pull_request ]]; then
     setting sonar.pullrequest.key "$SONAR_PR_NUMBER"
     setting sonar.pullrequest.branch "$SONAR_PR_BRANCH"
@@ -64,14 +61,20 @@ owned_settings() {
     setting sonar.pullrequest.github.repository "$GITHUB_REPOSITORY"
   else
     setting sonar.branch.name "$SONAR_DEFAULT_BRANCH"
-    if [[ -n "${1:-}" ]]; then setting sonar.projectVersion "$1"; fi
   fi
   if [[ "${SONAR_TRUSTED:-}" != true ]]; then echo "sonar.sca.enabled=false"; fi
+}
+
+# cli_settings [<version>] prints the owned lines that only the SonarScanner CLI takes as settings.
+cli_settings() {
+  setting sonar.organization "$SONAR_ORGANIZATION"
+  setting sonar.working.directory "$SONAR_WORK_DIR"
+  if [[ -n "${1:-}" ]]; then setting sonar.projectVersion "$1"; fi
   if [[ -n "${SONAR_JDK_HOME:-}" ]]; then setting sonar.java.jdkHome "$SONAR_JDK_HOME"; fi
 }
 
 check_environment() {
-  require_env SONAR_TREE SONAR_SETTINGS_FILE SONAR_WORK_DIR SONAR_EVENT SONAR_HEAD_SHA SONAR_DEFAULT_BRANCH \
+  require_env SONAR_TREE SONAR_SETTINGS_FILE SONAR_EVENT SONAR_HEAD_SHA SONAR_DEFAULT_BRANCH \
     SONAR_ORGANIZATION GITHUB_REPOSITORY
   is_commit "$SONAR_HEAD_SHA" ||
     fail "SONAR_HEAD_SHA must be a commit, 40 characters 0-9a-f, got $(shown "$SONAR_HEAD_SHA")"
@@ -90,18 +93,19 @@ check_environment() {
 
 main() {
   local draft version="" owned
+  require_env SONAR_WORK_DIR
   check_environment
 
   # The file gets its name when it is complete, so a failure leaves none for the scanner.
   draft="$SONAR_SETTINGS_FILE.draft"
   mkdir -p "$(dirname "$draft")" || fail "cannot create the folder of $(shown "$SONAR_SETTINGS_FILE")"
-  repository_settings > "$draft" || fail "cannot write $(shown "$draft")"
+  repository_settings sonar-project.properties > "$draft" || fail "cannot write $(shown "$draft")"
   has_key "$draft" sonar.projectKey || fail "sonar-project.properties must set sonar.projectKey"
   if has_key "$draft" sonar.modules; then fail "sonar-project.properties must not set sonar.modules"; fi
   if [[ "$SONAR_EVENT" == push ]] && ! has_key "$draft" sonar.projectVersion; then version="$(release_version)"; fi
 
   # The first line break ends a last line without one, the second a last line that a backslash continues.
-  owned="$(owned_settings "$version")" || exit 1
+  owned="$(owned_settings && cli_settings "$version")" || exit 1
   printf '\n\n%s\n' "$owned" >> "$draft" || fail "cannot write $(shown "$draft")"
   mkdir -p "$SONAR_WORK_DIR" || fail "cannot create $(shown "$SONAR_WORK_DIR")"
   mv "$draft" "$SONAR_SETTINGS_FILE" || fail "cannot write $(shown "$SONAR_SETTINGS_FILE")"

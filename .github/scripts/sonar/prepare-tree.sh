@@ -37,6 +37,11 @@ find_in() (
 # count_names prints how many names it reads, each of which ends with a NUL character.
 count_names() { tr -dc '\0' | wc -c; }
 
+# count_bytes <dir> prints the size of all files in the folder. wc prints a total now and then, a line without a path.
+count_bytes() {
+  find_in "$1" -type f -exec wc -c {} + | awk '$2 ~ /^\.\// { sum += $1 } END { printf "%.0f\n", sum }'
+}
+
 remove_links() {
   local dir="${1:?}" links
   links="$(find_in "$dir" -type l -print0 -delete | count_names)" || exit 1
@@ -148,9 +153,7 @@ verify_inputs() {
   # The limits are decimal numbers (10#), also with a leading zero.
   files="$(find_in "$dir" -type f -print0 | count_names)" || exit 1
   ((files <= 10#$max_files)) || fail "the inputs hold $((files)) files, the limit is $max_files"
-  # wc prints a total now and then, a line without a path.
-  bytes="$(find_in "$dir" -type f -exec wc -c {} + |
-    awk '$2 ~ /^\.\// { sum += $1 } END { printf "%.0f\n", sum }')" || exit 1
+  bytes="$(count_bytes "$dir")" || exit 1
   ((bytes <= 10#$max_bytes)) || fail "the inputs hold $bytes bytes, the limit is $max_bytes"
   # The search reads each file whole, so it waits until the size is known to be within the limit.
   [[ "${SONAR_TRUSTED:-}" == true ]] || refuse_entities "$dir" "the fork's inputs"
