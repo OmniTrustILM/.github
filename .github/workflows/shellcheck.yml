@@ -15,11 +15,6 @@ on:
       - ".claude/skills/**"
       - ".github/workflows/shellcheck.yml"
   pull_request:
-    paths:
-      - ".github/scripts/**"
-      - ".github/actions/**"
-      - ".claude/skills/**"
-      - ".github/workflows/shellcheck.yml"
 
 permissions:
   contents: read

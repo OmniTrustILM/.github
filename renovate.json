@@ -3,5 +3,28 @@
   "extends": [
     "config:recommended",
     "helpers:pinGitHubActionDigests"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/sonar\\.yml$/"
+      ],
+      "matchStrings": [
+        "SONARSCANNER_VERSION: (?<currentValue>\\S+)"
+      ],
+      "depNameTemplate": "dotnet-sonarscanner",
+      "datasourceTemplate": "nuget"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/sonar\\.yml$/"
+      ],
+      "matchStrings": [
+        "SONAR_BUILD_IMAGE: (?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)"
+      ],
+      "datasourceTemplate": "docker"
+    }
   ]
 }
