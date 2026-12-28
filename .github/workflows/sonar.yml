@@ -17,9 +17,9 @@ name: Sonar (reusable)
 #       uses: OmniTrustILM/.github/.github/workflows/sonar.yml@main
 #       permissions:
 #         actions: read # download the handed-over files
+#         checks: write # show the analysis on the pull request
 #         contents: read
 #         pull-requests: read # find the pull request
-#         statuses: write # report the result on the commit
 #       secrets:
 #         SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 #
@@ -71,9 +71,9 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read
+      checks: write
       contents: read
       pull-requests: read
-      statuses: write
     outputs:
       trusted: ${{ steps.decide.outputs.trusted }}
       event: ${{ steps.decide.outputs.event }}
@@ -82,6 +82,7 @@ jobs:
       pr_branch: ${{ steps.decide.outputs.pr_branch }}
       reason: ${{ steps.decide.outputs.reason }}
       decision: ${{ steps.decide.outputs.decision }}
+      check_run: ${{ steps.running.outputs.check_run }}
     steps:
       # The scripts come from the commit of this workflow. The detour through
       # JSON is for actionlint, which does not know these two job properties.
@@ -115,8 +116,9 @@ jobs:
           SONAR_SCANNER: cli
         run: bash "$RUNNER_TEMP/sonar/scripts/decide.sh"
 
-      # Without this status, a pull request looks finished while it is analysed.
+      # Without this check, a pull request looks finished while it is analysed.
       - name: Show that the analysis is running
+        id: running
         if: steps.decide.outputs.decision == 'analyse'
         continue-on-error: true
         env:
@@ -258,7 +260,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      statuses: write
+      checks: write
     steps:
       - name: Fetch the scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -275,12 +277,13 @@ jobs:
           mv "$GITHUB_WORKSPACE/tooling/.github/scripts/sonar" "$RUNNER_TEMP/sonar/scripts"
           rm -rf "$GITHUB_WORKSPACE/tooling"
 
-      - name: Set the commit status
+      - name: Report the result
         env:
           GH_TOKEN: ${{ github.token }}
           SONAR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           SONAR_DECISION: ${{ needs.decide.outputs.decision }}
           SONAR_REASON: ${{ needs.decide.outputs.reason }}
           SONAR_ANALYZE_RESULT: ${{ needs.analyze.result }}
+          SONAR_CHECK_RUN: ${{ needs.decide.outputs.check_run }}
           SONAR_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: bash "$RUNNER_TEMP/sonar/scripts/report-status.sh"

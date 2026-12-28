@@ -84,13 +84,13 @@ workflow_checks() {
 
   check "permissions of decide" '
     .jobs.decide.permissions
-    | select(. != {"actions": "read", "contents": "read", "pull-requests": "read", "statuses": "write"})'
+    | select(. != {"actions": "read", "contents": "read", "pull-requests": "read", "checks": "write"})'
 
   check "permissions of analyze" '
     .jobs.analyze.permissions | select(. != {"actions": "read", "contents": "read"})'
 
   check "permissions of report" '
-    .jobs.report.permissions | select(. != {"statuses": "write"})'
+    .jobs.report.permissions | select(. != {"checks": "write"})'
 
   check "no concurrency on the workflow or on decide" '
     (select(has("concurrency")) | "on the workflow"),
@@ -107,8 +107,8 @@ workflow_checks() {
   check "decide shows that the analysis is running, and only then" '
     [.jobs.decide.steps[]?
      | select(.run == "bash \"$RUNNER_TEMP/sonar/scripts/report-status.sh\"")
-     | [.if, .env.SONAR_ANALYZE_RESULT, .["continue-on-error"]]]
-    | select(. != [["steps.decide.outputs.decision == '\''analyse'\''", "running", true]])'
+     | [.id, .if, .env.SONAR_ANALYZE_RESULT, .["continue-on-error"]]]
+    | select(. != [["running", "steps.decide.outputs.decision == '\''analyse'\''", "running", true]])'
 
   check "report also runs after a cancelled analysis" '
     .jobs.report.if | select(. != "${{ always() && needs.decide.result == '\''success'\'' }}")'
@@ -128,7 +128,7 @@ workflow_checks() {
     | [.needs, .if]
     | select(. != ["decide", "needs.decide.outputs.decision == '\''analyse'\''"])'
 
-  # A step over its limit fails the job, and the status says so; a job over its own ends as cancelled.
+  # A step over its limit fails the job, and the check says so; a job over its own ends as cancelled.
   # The runner sets no limit for a number below 1.
   check "every step of analyze has a limit, and all end before the job" '
     def limit: .["timeout-minutes"] | numbers | select(. >= 1);
@@ -211,12 +211,12 @@ workflow_checks() {
     | [.jobs.analyze.steps[]? | select(uses("actions/download-artifact@")) | .with.path]
     | select(. == [] or any(.[]; . != $folders.SONAR_INPUTS))'
 
-  check "report reads only results, decision and reason of other jobs" '
+  check "report reads only results, decision, reason and check of other jobs" '
     .jobs.report
     | if . == null then "no job report"
       else .. | strings
         | select(
-            gsub("\\bneeds\\.(decide\\.(result|outputs\\.(decision|reason))|analyze\\.result)(?![\\w.\\[-])"; "")
+            gsub("\\bneeds\\.(decide\\.(result|outputs\\.(decision|reason|check_run))|analyze\\.result)(?![\\w.\\[-])"; "")
             | test("\\bneeds\\b"; "i"))
       end'
 }
