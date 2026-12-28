@@ -71,11 +71,12 @@ run() {
   touch "$tree/src/Calc.csproj" "$tree/src/A.cs" "$tree/src/B c.cs" "$tree/global.json" "$results/conf/config.xml" "$cwd/x" "$work/x.csproj"
   rm -f "$tmp/started"
   cat > "$tmp/build" << COMMANDS
-mkdir -p out/0/output-cs/Context out/ucfg2/cs conf/0
+mkdir -p out/0/output-cs/Context out/ucfg2/cs out/architecture/cs conf/0
 sed "s:TREE:$tree:" "$tmp/info" > out/0/ProjectInfo.xml
 echo issues > out/0/Issues.json
 echo metrics > out/0/output-cs/metrics.pb
 echo taint > out/ucfg2/cs/0_1.ucfgs
+echo graph > out/architecture/cs/0.1.udg
 printf '\357\273\277%s\n' "$tree/src/A.cs" "$tree/src/B c.cs" "$tree/obj/made.cs" /etc/passwd "$tree/../cwd/x" > conf/0/FilesToAnalyze.txt
 $1
 COMMANDS
@@ -115,7 +116,8 @@ done
 
 # -- Linux -------------------------------------------------------------------
 run "echo changed > '../../tree/src/A.cs'; echo changed > conf/config.xml; touch conf/new.xml
-  touch out/0/output-cs/other.txt out/0/output-cs/Context/Source.pb out/0/Telemetry.json out/new.json out/ucfg2/cs/x.lock"
+  touch out/0/output-cs/other.txt out/0/output-cs/Context/Source.pb out/0/Telemetry.json out/new.json out/ucfg2/cs/x.lock
+  cd out/architecture; touch 0.1.udg; cd cs; touch AnalysisLogger-1.log x.1.udg 0.udg 0.1.udg.txt 0.1234567.udg '0.1 .udg'"
 eq "the call of docker" "0 run
 --rm
 --user
@@ -163,6 +165,7 @@ eq "only the results are taken over" "./conf/0/FilesToAnalyze.txt
 ./out/0/Issues.json
 ./out/0/ProjectInfo.xml
 ./out/0/output-cs/metrics.pb
+./out/architecture/cs/0.1.udg
 ./out/ucfg2/cs/0_1.ucfgs" "$(cd "$results" && find . -type f | LC_ALL=C sort)"
 eq "the tree and the scanner's settings are as before" "" "$(cat "$tree/src/A.cs" "$results/conf/config.xml")"
 eq "the build can write beside the targets in its home" "drwxrwxrwx" \

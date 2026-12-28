@@ -144,6 +144,7 @@ take_results() (
   done
   ((taken > 0)) || fail "the build left no C# project"
   take_files out/ucfg2/cs "$3/.sonarqube" '^[A-Za-z0-9._+-]+[.](ucfgs|typedefs)$'
+  take_files out/architecture/cs "$3/.sonarqube" '^[0-9]{1,6}[.][0-9]{1,6}[.]udg$'
   echo "Results of the build taken over, projects: $taken"
 )
 
