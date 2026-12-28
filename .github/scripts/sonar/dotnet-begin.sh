@@ -25,8 +25,8 @@ main() {
   local -a arguments
   require_env SONAR_DOTNET_BIN SONAR_CWD SONAR_PROJECT_KEY SONAR_TOKEN
   check_environment
-  is_safe_name "$SONAR_PROJECT_KEY" && is_safe_name "$SONAR_ORGANIZATION" ||
-    fail "the project key and the organization must hold only letters, digits and . _ / + = @ -"
+  is_safe_name "${SONAR_PROJECT_KEY//:/}" && is_safe_name "$SONAR_ORGANIZATION" ||
+    fail "the project key and the organization must hold only letters, digits and . _ / + = @ -, the key also :"
   tree="$(cd "$SONAR_TREE" && pwd -P)" || fail "SONAR_TREE must name an existing folder"
 
   mkdir -p "$(dirname "$SONAR_SETTINGS_FILE")" || fail "cannot create the folder of $(shown "$SONAR_SETTINGS_FILE")"

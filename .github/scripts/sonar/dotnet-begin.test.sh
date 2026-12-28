@@ -126,6 +126,9 @@ run
 refused "a release tag with an unusual name" "the release tag has an unusual name"
 git -C "$tree" tag -d '1.5.0;x' > /dev/null
 
+run SONAR_PROJECT_KEY=example:widget
+eq "a project key may have a colon" "0 /k:example:widget" "$rc $(grep '^/k:' "$tmp/started")"
+
 run FAKE_EXIT=3
 eq "the scanner's exit code comes back" "3" "$rc"
 
@@ -141,8 +144,10 @@ for name in SONAR_DOTNET_BIN SONAR_CWD SONAR_PROJECT_KEY SONAR_TOKEN SONAR_TREE 
   run "$name="
   refused "$name is empty" "$name must be set"
 done
-run SONAR_PROJECT_KEY="a b"
-refused "an unusual project key" "the project key and the organization must hold only"
+for name in "SONAR_PROJECT_KEY=a b" "SONAR_PROJECT_KEY=:" "SONAR_ORGANIZATION=a:b"; do
+  run "$name"
+  refused "$name" "the project key and the organization must hold only"
+done
 run SONAR_TREE="$tmp/missing"
 refused "no tree" "SONAR_TREE must name an existing folder"
 run SONAR_HEAD_SHA="$empty"
