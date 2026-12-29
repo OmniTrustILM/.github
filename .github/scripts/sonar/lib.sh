@@ -2,6 +2,7 @@
 # Helpers shared by the scripts in this folder, which source this file. It sets no shell option and no variable.
 
 # With them, a program could ask GitHub for an identity token of the default branch. Nothing the scripts start needs one.
+# This keeps them out of the environment of programs; it does not stop code that runs on the runner and looks for them.
 unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
 
 # fail writes to stderr, because it is also called where stdout is captured. There it ends only the subshell, so the

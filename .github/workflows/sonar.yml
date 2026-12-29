@@ -22,10 +22,18 @@ name: Sonar (reusable)
 #         actions: read # download the handed-over files
 #         contents: read
 #         pull-requests: read # find the pull request
+#         id-token: write # get a token of SonarCloud
 #       secrets:
-#         SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 #         SONAR_GH_APP_ID: ${{ secrets.SONAR_GH_APP_ID }}
 #         SONAR_GH_APP_PRIVATE_KEY: ${{ secrets.SONAR_GH_APP_PRIVATE_KEY }}
+#
+# SonarCloud gives the workflow a token that is valid for 30 minutes and may only
+# analyse the project bound to the repository. The organization allows it under
+# "Enable secretless analysis for GitHub Actions". When something outside GitHub
+# trusts the default branch of the caller's repository, for example a cloud
+# account, the caller passes a stored SONAR_TOKEN instead of id-token: write:
+# the analysis runs with the identity of that branch, also for a pull request
+# from the repository itself.
 #
 # Handoff, the last step of each job that writes files for the analysis:
 #
