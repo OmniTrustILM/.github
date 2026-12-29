@@ -31,10 +31,10 @@ name: Sonar (reusable)
 # analyse the project bound to the repository. The organization allows it under
 # "Enable secretless analysis for GitHub Actions". A project whose analysis
 # takes longer sets up to 120 minutes under Administration > Analysis method.
-# When something outside GitHub trusts the default branch of the caller's
-# repository, for example a cloud account, the caller passes a stored
-# SONAR_TOKEN instead of id-token: write: the analysis runs with the identity of
-# that branch, also for a pull request from the repository itself.
+# The analysis has the identity of the default branch, also for a pull request
+# from the repository itself. A service outside GitHub that trusts the
+# repository, such as a cloud account, must check the workflow, not only the
+# branch.
 #
 # Handoff, the last step of each job that writes files for the analysis:
 #
@@ -99,15 +99,14 @@ on:
         type: string
         default: ""
     secrets:
-      SONAR_TOKEN:
-        description: "SonarCloud token that may analyse the project; without it, the caller's id-token: write gets one"
-        required: false
       SONAR_GH_APP_ID:
         description: "ID of the GitHub App that shows the analysis on the pull request"
         required: true
       SONAR_GH_APP_PRIVATE_KEY:
         description: "Private key of that app"
         required: true
+
+permissions: {}
 
 jobs:
   decide:
@@ -205,10 +204,10 @@ jobs:
     # The limits of the steps add up to less than this one: a step that runs
     # out of time fails the analysis, while a job that does ends as cancelled.
     timeout-minutes: 105
-    # No permissions here: a caller that does not grant id-token: write could
-    # not start a workflow that asks for it. The job has what the caller grants.
-    env:
-      HAS_STORED_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
     # Of the analyses that wait in a group, GitHub keeps only the one that came
     # last. decide is outside the group, so it turns an outdated commit away
     # before that commit can push out the current one.
@@ -282,7 +281,6 @@ jobs:
       # output, not a variable, so only the steps of the scanner get it.
       - name: Get a token of SonarCloud
         id: sonarcloud
-        if: env.HAS_STORED_TOKEN != 'true'
         timeout-minutes: 3
         uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
         with:
@@ -350,7 +348,7 @@ jobs:
           SONAR_TRUSTED: ${{ needs.decide.outputs.trusted }}
           SONAR_FORK_PATH: ${{ runner.temp }}/sonar/bin
           SONAR_FORK_HOME: ${{ runner.temp }}/sonar/home
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN || steps.sonarcloud.outputs.sonar-token }}
+          SONAR_TOKEN: ${{ steps.sonarcloud.outputs.sonar-token }}
         run: bash "$RUNNER_TEMP/sonar/scripts/run-scanner.sh"
 
       - name: Begin the .NET scan
@@ -370,7 +368,7 @@ jobs:
           SONAR_PR_BASE: ${{ needs.decide.outputs.pr_base }}
           SONAR_ORGANIZATION: ${{ inputs.organization }}
           SONAR_PROJECT_KEY: ${{ inputs.project-key }}
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN || steps.sonarcloud.outputs.sonar-token }}
+          SONAR_TOKEN: ${{ steps.sonarcloud.outputs.sonar-token }}
         run: bash "$RUNNER_TEMP/sonar/scripts/dotnet-begin.sh"
 
       # The only step that runs code of the repository. It gets no secret.
@@ -396,7 +394,7 @@ jobs:
           SONAR_CWD: ${{ runner.temp }}/sonar/cwd
           SONAR_TRUSTED: ${{ needs.decide.outputs.trusted }}
           SONAR_FORK_PATH: ${{ runner.temp }}/sonar/bin
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN || steps.sonarcloud.outputs.sonar-token }}
+          SONAR_TOKEN: ${{ steps.sonarcloud.outputs.sonar-token }}
         run: bash "$RUNNER_TEMP/sonar/scripts/dotnet-end.sh"
 
   report:
