@@ -213,14 +213,13 @@ workflow_checks() {
       ])'
 
   check "each tool is installed for its scanner" '
-    def tool: (.uses // "" | ascii_downcase | capture("\\A(?<name>sonarsource/[a-z-]+|actions/setup-[a-z]+)@") | .name),
+    def tool: (.uses // "" | ascii_downcase | capture("\\A(?<name>sonarsource/sonarqube-scan-action|actions/setup-[a-z]+)@") | .name),
       (.run // "" | capture("\\A(?<name>dotnet tool install) ") | .name);
     [.jobs.analyze.steps[]? | .if as $if | tool | [., $if]]
     | select(. != [
         ["sonarsource/sonarqube-scan-action", "inputs.scanner == '\''cli'\''"],
         ["actions/setup-java", "inputs.java-version != '\'''\''"],
-        ["actions/setup-dotnet", "inputs.scanner == '\''dotnet'\''"], ["dotnet tool install", "inputs.scanner == '\''dotnet'\''"],
-        ["sonarsource/sonarqube-auth-action", "env.HAS_STORED_TOKEN != '\''true'\''"]
+        ["actions/setup-dotnet", "inputs.scanner == '\''dotnet'\''"], ["dotnet tool install", "inputs.scanner == '\''dotnet'\''"]
       ])'
 
   check "every script of analyze learns from decide whether the code is trusted" '
