@@ -1,8 +1,8 @@
 name: Sonar inputs
 description: >-
   Hand over the files the Sonar workflow needs for its analysis, such as
-  coverage and lint reports. They are uploaded as one artifact and keep their
-  paths in the repository.
+  coverage and lint reports. They are uploaded as one artifact, kept for seven
+  days, and keep their paths in the repository.
 
 inputs:
   paths:
@@ -33,5 +33,5 @@ runs:
       with:
         name: ${{ inputs.name }}
         path: ${{ steps.collect.outputs.paths }}
-        retention-days: 1
+        retention-days: 7
         if-no-files-found: error
