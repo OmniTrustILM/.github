@@ -73,7 +73,8 @@ workflow_checks() {
     | select(. != {
         "java-version": [false, "string", ""], "organization": [false, "string", "ilm"],
         "scanner": [false, "string", "cli"], "project-key": [false, "string", ""],
-        "dotnet-version": [false, "string", ""], "runs-on": [false, "string", "ubuntu-latest"]
+        "dotnet-version": [false, "string", ""], "runs-on": [false, "string", "ubuntu-latest"],
+        "after-job": [false, "string", ""]
       })'
 
   check "jobs are decide, analyze and report" '
@@ -103,6 +104,16 @@ workflow_checks() {
      | if . == null then "no job decide"
        elif has("concurrency") then "on decide"
        else empty end)'
+
+  check "a run that did not succeed is considered only when it failed and a job is named" '
+    .jobs.decide.if // "" | gsub("\\s+"; " ")
+    | select(startswith("(github.event.workflow_run.conclusion == '\''success'\'' || (inputs.after-job != '\'''\'' && "
+        + "github.event.workflow_run.conclusion == '\''failure'\'')) && ") | not)'
+
+  check "decide.sh is told the result of the run and the job" '
+    [.jobs.decide.steps[]?
+     | select(.run == "bash \"$RUNNER_TEMP/sonar/scripts/decide.sh\"") | .env | [.SONAR_RUN_CONCLUSION, .SONAR_AFTER_JOB]]
+    | select(. != [["${{ github.event.workflow_run.conclusion }}", "${{ inputs.after-job }}"]])'
 
   check "decide.sh is told the scanner and the runner" '
     [.jobs.decide.steps[]?
