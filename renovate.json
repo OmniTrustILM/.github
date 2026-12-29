@@ -4,6 +4,15 @@
     "config:recommended",
     "helpers:pinGitHubActionDigests"
   ],
+  "packageRules": [
+    {
+      "description": "The Sonar analysis of this repository follows its main branch.",
+      "matchManagers": ["github-actions"],
+      "matchFileNames": [".github/workflows/action-tests.yml", ".github/workflows/sonar_self.yml"],
+      "matchPackageNames": ["OmniTrustILM/.github"],
+      "pinDigests": false
+    }
+  ],
   "customManagers": [
     {
       "customType": "regex",
