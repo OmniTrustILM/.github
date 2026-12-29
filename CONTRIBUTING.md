@@ -175,6 +175,15 @@ The chart publish workflows recognize a development version by its `-develop` su
 
 A release version may depend only on release versions. The shared workflows refuse a chart with a release version while a dependency in its `Chart.yaml` or `Chart.lock` has a `-develop` version or `0.0.0`, so release the dependency first. They also refuse one that has dependencies but no `Chart.lock`.
 
+Release the charts in this order, each only when it changed:
+
+1. `chart-lib` in [helm-common](https://github.com/OmniTrustILM/helm-common)
+2. `messaging-rabbitmq` in [its repository](https://github.com/OmniTrustILM/messaging-rabbitmq), which `scheduler-service` and `provisioning-rabbitmq` also use
+3. the charts of the other components and connectors in their own repositories, in any order
+4. the umbrella chart `ilm` in [helm-charts](https://github.com/OmniTrustILM/helm-charts)
+
+No other chart depends on a chart in helm-charts.
+
 To release, drop the `-develop` suffix from the chart's `version` and keep `appVersion` at the application release, as the table shows. Make this change in a pull request from a branch whose name starts with `release`, such as `release/1.1.0`: the chart test accepts a release version only there. After it merges, push the release tag on the merge commit; the tag publishes the chart. The branch push of that commit publishes nothing for the chart, which is expected. A tag pushed while the chart still has a `-develop` version does not publish it either; the shared workflow shows a warning on the run, so check the run after tagging. In a component's own repository, a chart-only release `1.1.0-1` needs its own tag, which also publishes an application image with that tag.
 
 In SemVer, `1.1.0-1` is a pre-release and sorts below `1.1.0`. Helm skips pre-releases unless asked for one, so installing or upgrading without `--version` takes `1.1.0`, not the chart-only release; give `--version 1.1.0-1` to get it.
