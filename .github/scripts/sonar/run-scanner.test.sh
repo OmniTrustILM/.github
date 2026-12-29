@@ -74,6 +74,9 @@ run() {
 }
 own=(SONAR_TRUSTED=true SONAR_FORK_PATH SONAR_FORK_HOME)
 
+eq "no program can ask GitHub for an identity token" "" "$(ACTIONS_ID_TOKEN_REQUEST_URL=url ACTIONS_ID_TOKEN_REQUEST_TOKEN=token \
+  bash -c 'source "$1/lib.sh"; env | grep ACTIONS_ID_TOKEN_REQUEST || true' _ "$here")"
+
 # printed: the log, with WORD in place of the random word
 printed() { local text; text="$(< "$tmp/log")"; echo "${text//"$word"/WORD}"; }
 

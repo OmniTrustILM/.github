@@ -91,16 +91,14 @@ on:
         default: ""
     secrets:
       SONAR_TOKEN:
-        description: "SonarCloud token that may analyse the project"
-        required: true
+        description: "SonarCloud token that may analyse the project; without it, the caller's id-token: write gets one"
+        required: false
       SONAR_GH_APP_ID:
         description: "ID of the GitHub App that shows the analysis on the pull request"
         required: true
       SONAR_GH_APP_PRIVATE_KEY:
         description: "Private key of that app"
         required: true
-
-permissions: {}
 
 jobs:
   decide:
@@ -197,10 +195,11 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
     # The limits of the steps add up to less than this one: a step that runs
     # out of time fails the analysis, while a job that does ends as cancelled.
-    timeout-minutes: 100
-    permissions:
-      actions: read
-      contents: read
+    timeout-minutes: 105
+    # No permissions here: a caller that does not grant id-token: write could
+    # not start a workflow that asks for it. The job has what the caller grants.
+    env:
+      HAS_STORED_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
     # Of the analyses that wait in a group, GitHub keeps only the one that came
     # last. decide is outside the group, so it turns an outdated commit away
     # before that commit can push out the current one.
@@ -269,6 +268,17 @@ jobs:
           SONARSCANNER_VERSION: 12.2.0
         run: dotnet tool install --tool-path "$RUNNER_TEMP/sonar/dotnet" dotnet-sonarscanner --version "$SONARSCANNER_VERSION"
 
+      # SonarCloud gives a token for the project that is bound to the caller's
+      # repository. It comes before the files of the pull request, and it is an
+      # output, not a variable, so only the steps of the scanner get it.
+      - name: Get a token of SonarCloud
+        id: sonarcloud
+        if: env.HAS_STORED_TOKEN != 'true'
+        timeout-minutes: 3
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+        with:
+          export-env: false
+
       # The action gives up on a download after 30 seconds without data and
       # starts it again, five times in all. The limit leaves room for that.
       - name: Download the handed-over files
@@ -330,7 +340,7 @@ jobs:
           SONAR_TRUSTED: ${{ needs.decide.outputs.trusted }}
           SONAR_FORK_PATH: ${{ runner.temp }}/sonar/bin
           SONAR_FORK_HOME: ${{ runner.temp }}/sonar/home
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN || steps.sonarcloud.outputs.sonar-token }}
         run: bash "$RUNNER_TEMP/sonar/scripts/run-scanner.sh"
 
       - name: Begin the .NET scan
@@ -350,7 +360,7 @@ jobs:
           SONAR_PR_BASE: ${{ needs.decide.outputs.pr_base }}
           SONAR_ORGANIZATION: ${{ inputs.organization }}
           SONAR_PROJECT_KEY: ${{ inputs.project-key }}
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN || steps.sonarcloud.outputs.sonar-token }}
         run: bash "$RUNNER_TEMP/sonar/scripts/dotnet-begin.sh"
 
       # The only step that runs code of the repository. It gets no secret.
@@ -376,7 +386,7 @@ jobs:
           SONAR_CWD: ${{ runner.temp }}/sonar/cwd
           SONAR_TRUSTED: ${{ needs.decide.outputs.trusted }}
           SONAR_FORK_PATH: ${{ runner.temp }}/sonar/bin
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN || steps.sonarcloud.outputs.sonar-token }}
         run: bash "$RUNNER_TEMP/sonar/scripts/dotnet-end.sh"
 
   report:
