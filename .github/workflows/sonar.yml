@@ -29,11 +29,12 @@ name: Sonar (reusable)
 #
 # SonarCloud gives the workflow a token that is valid for 30 minutes and may only
 # analyse the project bound to the repository. The organization allows it under
-# "Enable secretless analysis for GitHub Actions". When something outside GitHub
-# trusts the default branch of the caller's repository, for example a cloud
-# account, the caller passes a stored SONAR_TOKEN instead of id-token: write:
-# the analysis runs with the identity of that branch, also for a pull request
-# from the repository itself.
+# "Enable secretless analysis for GitHub Actions". A project whose analysis
+# takes longer sets up to 120 minutes under Administration > Analysis method.
+# When something outside GitHub trusts the default branch of the caller's
+# repository, for example a cloud account, the caller passes a stored
+# SONAR_TOKEN instead of id-token: write: the analysis runs with the identity of
+# that branch, also for a pull request from the repository itself.
 #
 # Handoff, the last step of each job that writes files for the analysis:
 #
@@ -78,7 +79,7 @@ on:
         type: string
         default: cli
       project-key:
-        description: "SonarCloud project, for the scanner dotnet"
+        description: "SonarCloud project, for the scanner dotnet and for a repository bound to several projects"
         required: false
         type: string
         default: ""
@@ -285,6 +286,7 @@ jobs:
         timeout-minutes: 3
         uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
         with:
+          project-key: ${{ inputs.project-key }}
           export-env: false
 
       # The action gives up on a download after 30 seconds without data and

@@ -193,7 +193,7 @@ workflow_checks() {
   check "a token is asked for only without a stored one, and does not get into the environment of the job" '
     [.jobs.analyze.env, (.jobs[]?.steps[]? | select(uses("sonarsource/sonarqube-auth-action@")) | [.id, .if, .with])]
     | select(. != [{"HAS_STORED_TOKEN": "${{ secrets.SONAR_TOKEN != '\'''\'' }}"},
-        ["sonarcloud", "env.HAS_STORED_TOKEN != '\''true'\''", {"export-env": false}]])'
+        ["sonarcloud", "env.HAS_STORED_TOKEN != '\''true'\''", {"project-key": "${{ inputs.project-key }}", "export-env": false}]])'
 
   check "the token that was asked for goes nowhere else" '
     [.. | strings | select(test("steps\\.sonarcloud|steps\\[|toJSON\\(steps"; "i"))]
