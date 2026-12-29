@@ -85,15 +85,13 @@ workflow_checks() {
     | if . == {} then "no jobs"
       else to_entries[] | select(.value["timeout-minutes"] | type != "number") | .key end'
 
-  check "no permissions at the top level" '
-    select(.permissions != {}) | .permissions'
+  check "analyze has the permissions of the caller, so nothing sets them" '
+    (select(has("permissions")) | "at the top level"),
+    (.jobs.analyze | if . == null then "no job analyze" elif has("permissions") then "on analyze" else empty end)'
 
   check "permissions of decide" '
     .jobs.decide.permissions
     | select(. != {"actions": "read", "contents": "read", "pull-requests": "read"})'
-
-  check "permissions of analyze" '
-    .jobs.analyze.permissions | select(. != {"actions": "read", "contents": "read"})'
 
   check "permissions of report" '
     .jobs.report.permissions | select(. != {})'
@@ -183,12 +181,27 @@ workflow_checks() {
       | select(.env | objects | has("SONAR_TOKEN"))
       | [$job, .run // title, .env.SONAR_TOKEN]]
      | select(. != [("run-scanner", "dotnet-begin", "dotnet-end")
-         | ["analyze", "bash \"$RUNNER_TEMP/sonar/scripts/\(.).sh\"", "${{ secrets.SONAR_TOKEN }}"]])
+         | ["analyze", "bash \"$RUNNER_TEMP/sonar/scripts/\(.).sh\"",
+             "${{ secrets.SONAR_TOKEN || steps.sonarcloud.outputs.sonar-token }}"]])
      | {steps_with_token: .}),
     ([.. | strings | select(test("\\bsecrets\\b"; "i"))] | sort
-     | select(. != (["SONAR_TOKEN", "SONAR_TOKEN", "SONAR_TOKEN", "SONAR_GH_APP_ID", "SONAR_GH_APP_ID", "SONAR_GH_APP_PRIVATE_KEY",
+     | select(. != (["SONAR_TOKEN != '\'''\''", ("SONAR_TOKEN || steps.sonarcloud.outputs.sonar-token" | ., ., .),
+         "SONAR_GH_APP_ID", "SONAR_GH_APP_ID", "SONAR_GH_APP_PRIVATE_KEY",
          "SONAR_GH_APP_PRIVATE_KEY"] | map("${{ secrets." + . + " }}") | sort))
      | {values_with_secrets: .})'
+
+  check "a token is asked for only without a stored one, and does not get into the environment of the job" '
+    [.jobs.analyze.env, (.jobs[]?.steps[]? | select(uses("sonarsource/sonarqube-auth-action@")) | [.id, .if, .with])]
+    | select(. != [{"HAS_STORED_TOKEN": "${{ secrets.SONAR_TOKEN != '\'''\'' }}"},
+        ["sonarcloud", "env.HAS_STORED_TOKEN != '\''true'\''", {"project-key": "${{ inputs.project-key }}", "export-env": false}]])'
+
+  check "the token that was asked for goes nowhere else" '
+    [.. | strings | select(test("steps\\.sonarcloud|steps\\[|toJSON\\(steps"; "i"))]
+    | select(length != 3 or unique != ["${{ secrets.SONAR_TOKEN || steps.sonarcloud.outputs.sonar-token }}"])'
+
+  check "a caller may leave out the stored token, but not the key of the app" '
+    .on.workflow_call.secrets | map_values(.required)
+    | select(. != {"SONAR_TOKEN": false, "SONAR_GH_APP_ID": true, "SONAR_GH_APP_PRIVATE_KEY": true})'
 
   check "each step of a scanner runs only for it, in this order" '
     def step: (.run // "") | capture("\\Abash \"\\$RUNNER_TEMP/sonar/scripts/(?<name>[a-z-]+)\\.sh\"\\z") | .name;
@@ -200,7 +213,7 @@ workflow_checks() {
       ])'
 
   check "each tool is installed for its scanner" '
-    def tool: (.uses // "" | ascii_downcase | capture("\\A(?<name>sonarsource/[a-z-]+|actions/setup-[a-z]+)@") | .name),
+    def tool: (.uses // "" | ascii_downcase | capture("\\A(?<name>sonarsource/sonarqube-scan-action|actions/setup-[a-z]+)@") | .name),
       (.run // "" | capture("\\A(?<name>dotnet tool install) ") | .name);
     [.jobs.analyze.steps[]? | .if as $if | tool | [., $if]]
     | select(. != [
