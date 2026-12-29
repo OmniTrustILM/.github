@@ -46,7 +46,8 @@ several() {
   artifact "$1" "$2-$1" "$3"
 }
 
-# The answers of GitHub: branch <tip>, pulls <pull…>, heads <branch…>, artifacts <total count> <artifact…>
+# The answers of GitHub: branch <tip>, pulls <pull…>, heads <branch…>, artifacts <total count> <artifact…>,
+# run_jobs <name=conclusion…>
 branch() { printf '{"name":"main","commit":{"sha":"%s"},"protected":true}' "$1" > "$tmp/branch"; }
 pulls() { local IFS=,; printf '[%s]' "$*" > "$tmp/pulls"; }
 heads() {
@@ -54,11 +55,16 @@ heads() {
     --args "$@" > "$tmp/heads"
 }
 artifacts() { local IFS=,; printf '{"total_count":%s,"artifacts":[%s]}' "$1" "${*:2}" > "$tmp/artifacts"; }
+run_jobs() {
+  jq -n '{total_count: ($ARGS.positional | length), jobs: [$ARGS.positional[] | split("=")
+    | {name: .[0], status: "completed", conclusion: .[1]}]}' --args "$@" > "$tmp/run_jobs"
+}
 defaults() {
   branch "$sha"
   pulls "$(pull 7 main)"
   echo '[]' > "$tmp/heads"
   artifacts 1 "$(artifact 17601427132 sonar-input 4100425)"
+  run_jobs Package=success Pin=failure
 }
 
 # github stands in for gh and GitHub: it notes every call, answers those for this commit and this run, and fails on any
@@ -75,6 +81,7 @@ github() {
     "repos/example/widget/pulls?state=open&head=$query&per_page=100") answer=pulls ;;
     "repos/example/widget/commits/$sha/branches-where-head") answer=heads ;;
     "repos/example/widget/actions/runs/42/artifacts?per_page=100") answer=artifacts ;;
+    "repos/example/widget/actions/runs/42/jobs?filter=latest&per_page=100") answer=run_jobs ;;
     *) echo "unexpected call: $*" >&2; return 1 ;;
   esac
   cat "$tmp/$answer"
@@ -97,7 +104,8 @@ with() {
   local setting
   export GH_TOKEN=unused GITHUB_REPOSITORY=example/widget GITHUB_OUTPUT="$tmp/output" SONAR_EVENT=pull_request \
     SONAR_HEAD_SHA="$sha" SONAR_HEAD_BRANCH=topic SONAR_HEAD_REPO=forker/widget SONAR_HEAD_REPO_ID=2222 \
-    SONAR_BASE_REPO_ID=1111 SONAR_DEFAULT_BRANCH=main SONAR_RUN_ID=42 SONAR_SCANNER=cli SONAR_RUNS_ON=ubuntu-latest
+    SONAR_BASE_REPO_ID=1111 SONAR_DEFAULT_BRANCH=main SONAR_RUN_ID=42 SONAR_SCANNER=cli SONAR_RUNS_ON=ubuntu-latest \
+    SONAR_RUN_CONCLUSION=success SONAR_AFTER_JOB=
   unset SONAR_MAX_INPUT_BYTES
   for setting in "$@"; do
     if [[ "$setting" == *=* ]]; then export "${setting?}"; else unset "$setting"; fi
@@ -339,6 +347,53 @@ artifacts 150 "$(several 99 coverage 5)" "$(artifact 100 sonar-input 5)"
 run
 decided "100 listed of 150, one of them an input" "trusted=false reason=too-many-inputs decision=refuse"
 
+# -- Runs that did not succeed -----------------------------------------------
+failed_run=(SONAR_RUN_CONCLUSION=failure SONAR_AFTER_JOB=Package)
+run "${failed_run[@]}"
+decided "the run failed, the job succeeded" "trusted=false reason=ok decision=analyse"
+eq "the run failed: asks for the jobs of its latest attempt" \
+  "repos/example/widget/actions/runs/42/jobs?filter=latest&per_page=100" "$(grep /jobs "$tmp/calls")"
+run "${push[@]}" "${failed_run[@]}"
+decided "push whose run failed, the job succeeded" "trusted=true reason=ok decision=analyse"
+
+run SONAR_AFTER_JOB=Package
+decided "the run succeeded" "trusted=false reason=ok decision=analyse"
+eq "the run succeeded: does not ask for the jobs" "" "$(grep /jobs "$tmp/calls")"
+
+for listed in Package=failure Package=skipped Package=cancelled "Package (1)=success" package=success; do
+  run_jobs "$listed" Pin=success
+  run "${failed_run[@]}"
+  decided "the run failed, the job is $listed" "trusted=false reason=after-job-not-succeeded decision=skip"
+done
+run_jobs Package=success Package=failure
+run "${failed_run[@]}"
+decided "the run failed, one of two jobs of the name succeeded" \
+  "trusted=false reason=after-job-not-succeeded decision=skip"
+run_jobs
+run "${failed_run[@]}"
+decided "the run failed and has no job" "trusted=false reason=after-job-not-succeeded decision=skip"
+run_jobs 'a"b=success'
+run "${failed_run[@]}" 'SONAR_AFTER_JOB=a"b'
+decided "the name of the job is data" "trusted=false reason=ok decision=analyse"
+
+failing=run_jobs run "${failed_run[@]}"
+decided "the run failed, the jobs cannot be read" "trusted=false reason=after-job-unknown decision=skip"
+for text in '<html>' '' '{"message":"Not Found"}'; do
+  printf '%s' "$text" > "$tmp/run_jobs"
+  run "${failed_run[@]}"
+  decided "the run failed, the jobs are '$text'" "trusted=false reason=after-job-unknown decision=skip"
+done
+run_jobs Package=success
+jq '.total_count = 101' "$tmp/run_jobs" > "$tmp/more" && mv "$tmp/more" "$tmp/run_jobs"
+run "${failed_run[@]}"
+decided "the run failed, not every job is listed" "trusted=false reason=after-job-unknown decision=skip"
+
+run SONAR_RUN_CONCLUSION=failure
+decided "the run failed, no job is named" "trusted=false reason=run-not-succeeded decision=skip"
+run SONAR_RUN_CONCLUSION=cancelled SONAR_AFTER_JOB=Package
+decided "the run was cancelled" "trusted=false reason=run-not-succeeded decision=skip"
+eq "the run was cancelled: does not ask for the jobs" "" "$(grep /jobs "$tmp/calls")"
+
 # -- Where two reasons apply, the first check decides ------------------------
 branch "$other"
 run "${push[@]}" SONAR_HEAD_BRANCH=topic
@@ -383,11 +438,11 @@ decided "11 artifacts, too many bytes" "trusted=false reason=too-many-inputs dec
 
 # -- Failures: exit 1, and nothing is written --------------------------------
 for name in GH_TOKEN GITHUB_REPOSITORY GITHUB_OUTPUT SONAR_EVENT SONAR_HEAD_SHA SONAR_BASE_REPO_ID \
-  SONAR_DEFAULT_BRANCH SONAR_RUN_ID SONAR_SCANNER SONAR_RUNS_ON; do
+  SONAR_DEFAULT_BRANCH SONAR_RUN_ID SONAR_RUN_CONCLUSION SONAR_SCANNER SONAR_RUNS_ON; do
   run "$name="
   refused "$name is empty" "$name must be set"
 done
-for name in SONAR_HEAD_BRANCH SONAR_HEAD_REPO SONAR_HEAD_REPO_ID; do
+for name in SONAR_HEAD_BRANCH SONAR_HEAD_REPO SONAR_HEAD_REPO_ID SONAR_AFTER_JOB; do
   run "$name"
   refused "$name may be empty, but not missing" "$name must be set"
 done

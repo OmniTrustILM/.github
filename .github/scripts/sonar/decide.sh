@@ -11,7 +11,8 @@
 # and each of them exits 0. A wrong environment, a failing call and an unusable answer exit 1 and write no output.
 #
 # Reads: GH_TOKEN (read access), GITHUB_REPOSITORY,
-#        SONAR_EVENT, SONAR_RUN_ID, SONAR_HEAD_SHA (of the finished run),
+#        SONAR_EVENT, SONAR_RUN_ID, SONAR_RUN_CONCLUSION, SONAR_HEAD_SHA (of the finished run),
+#        SONAR_AFTER_JOB (the job that has to succeed when the run failed; empty when the whole run has to),
 #        SONAR_HEAD_BRANCH, SONAR_HEAD_REPO, SONAR_HEAD_REPO_ID (of the finished run; empty when GitHub no longer
 #        knows the repository), SONAR_BASE_REPO_ID, SONAR_DEFAULT_BRANCH (of this repository),
 #        SONAR_SCANNER (cli|dotnet), SONAR_RUNS_ON (the runner of the analysis),
@@ -106,12 +107,36 @@ decide_push() {
   decide_inputs
 }
 
+# decide_run accepts a run that succeeded, and one that failed when the jobs of the given name succeeded in its latest
+# attempt. When the jobs cannot be read, or GitHub lists only the first 100 of them, the result of the run stands. It
+# returns 1 when the run is not accepted.
+decide_run() {
+  local succeeded
+  if [[ "$SONAR_RUN_CONCLUSION" == success ]]; then return 0; fi
+  if [[ "$SONAR_RUN_CONCLUSION" != failure || -z "$SONAR_AFTER_JOB" ]]; then
+    result skip run-not-succeeded
+    return 1
+  fi
+  succeeded="$(api "repos/$GITHUB_REPOSITORY/actions/runs/$SONAR_RUN_ID/jobs?filter=latest&per_page=100" |
+    jq -r --arg job "$SONAR_AFTER_JOB" '
+      if (.jobs | length) < .total_count then "unknown"
+      else [.jobs[] | select(.name == $job) | .conclusion == "success"] | . != [] and all end' 2> /dev/null)" ||
+    succeeded=unknown
+  case "$succeeded" in
+    true) return 0 ;;
+    false) result skip after-job-not-succeeded ;;
+    *) result skip after-job-unknown ;;
+  esac
+  return 1
+}
+
 # decide_inputs makes the checks that come last for a push and for a pull request. An artifact counts when its name
 # starts with sonar-input and it has not expired; of one name only the newest does, because that is the one a download
 # takes. GitHub lists at most 100 artifacts: what it does not list is unknown and counts as too many. The limit is a
 # decimal number (10#), also with a leading zero.
 decide_inputs() {
   local inputs
+  decide_run || return 0
   inputs="$(ask "repos/$GITHUB_REPOSITORY/actions/runs/$SONAR_RUN_ID/artifacts?per_page=100" '[0-9]+ [0-9]+ -?[0-9]+' '
     (.total_count - (.artifacts | length)) as $unlisted
     | [.artifacts[] | select((.name | startswith("sonar-input")) and .expired == false)]
@@ -137,8 +162,8 @@ decide_inputs() {
 check_environment() {
   local name
   require_env GH_TOKEN GITHUB_REPOSITORY GITHUB_OUTPUT SONAR_EVENT SONAR_HEAD_SHA SONAR_BASE_REPO_ID \
-    SONAR_DEFAULT_BRANCH SONAR_RUN_ID SONAR_SCANNER SONAR_RUNS_ON
-  for name in SONAR_HEAD_BRANCH SONAR_HEAD_REPO SONAR_HEAD_REPO_ID; do
+    SONAR_DEFAULT_BRANCH SONAR_RUN_ID SONAR_RUN_CONCLUSION SONAR_SCANNER SONAR_RUNS_ON
+  for name in SONAR_HEAD_BRANCH SONAR_HEAD_REPO SONAR_HEAD_REPO_ID SONAR_AFTER_JOB; do
     [[ -v "$name" ]] || fail "$name must be set, even when it is empty"
   done
   SONAR_MAX_INPUT_BYTES="${SONAR_MAX_INPUT_BYTES:-2147483648}"
