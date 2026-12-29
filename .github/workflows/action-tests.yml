@@ -11,16 +11,8 @@ name: Action tests
 
 on:
   push:
+    # No path filter: Sonar analyses only the newest commit of main, so each push needs a run.
     branches: [main]
-    paths:
-      - ".github/actions/**"
-      - ".github/scripts/**"
-      - ".claude/skills/**"
-      - "config/**"
-      - "templates/**"
-      - ".github/workflows/action-tests.yml"
-      - ".github/workflows/charts-*.yml"
-      - ".github/workflows/sonar.yml"
   pull_request:
 
 permissions:
@@ -51,3 +43,13 @@ jobs:
           if [ "$found" -eq 0 ]; then
             echo "No *.test.sh suites found under .github/actions/, .github/scripts/, or .claude/skills/"
           fi
+
+      # Sonar analyses a run only when it hands over a file, and the tests write no report that Sonar can read.
+      - name: Name the analysed commit
+        run: git rev-parse HEAD > analysed-commit.txt
+
+      - name: Hand over the analysis inputs
+        uses: OmniTrustILM/.github/.github/actions/sonar-inputs@main
+        with:
+          paths: |
+            analysed-commit.txt

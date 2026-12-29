@@ -74,7 +74,8 @@ Reporting and CI:
 
 - **Project Health Report** (`.github/workflows/project-health-report.yml`) — weekly Monday 05:00 UTC, or manual. Generates a Markdown report of missing-field errors and staleness warnings.
 - **ShellCheck** (`.github/workflows/shellcheck.yml`) — on every PR. Lints all bash.
-- **Action tests** (`.github/workflows/action-tests.yml`) — on every PR. Runs every `*.test.sh` suite under `.github/actions/**`, `.github/scripts/**`, and `.claude/skills/**` (e.g. the `resolve-trivy-config` resolver, repo-template-sync's `render-codeowners` tests, and `pr-hygiene`'s target resolver) so a regression that silently weakened the vuln gate, mis-assigned CODEOWNERS, or broke a skill's output contract can't ship uncaught.
+- **Action tests** (`.github/workflows/action-tests.yml`) — on every PR and every push to `main`. Runs every `*.test.sh` suite under `.github/actions/**`, `.github/scripts/**`, and `.claude/skills/**` (e.g. the `resolve-trivy-config` resolver, repo-template-sync's `render-codeowners` tests, and `pr-hygiene`'s target resolver) so a regression that silently weakened the vuln gate, mis-assigned CODEOWNERS, or broke a skill's output contract can't ship uncaught.
+- **Sonar self** (`.github/workflows/sonar_self.yml`) — after each Action tests run. Analyses this repository with the reusable Sonar workflow; `sonar.yml` is that reusable workflow itself, hence the other file name. Python under `.claude/` is not analysed, because Sonar's Python analysis leaves out hidden folders.
 
 Reusable workflows (called by other org repos' caller workflows):
 
