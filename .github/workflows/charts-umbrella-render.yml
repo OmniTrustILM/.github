@@ -1,0 +1,103 @@
+name: Render the umbrella chart (reusable)
+
+# Reusable workflow for a repository that releases a chart the umbrella chart `ilm`
+# depends on. It checks out OmniTrustILM/helm-charts beside the calling repository and
+# runs its render tests with the chart of the calling repository in place of the
+# published one, so a change that breaks the umbrella shows in the pull request that
+# causes it. The render tests need no cluster and no secrets. They cover the chart as
+# far as they render it: a chart the tests leave disabled passes unrendered.
+#
+# The umbrella comes from `main` of helm-charts. A pull request that needs a change of
+# the umbrella that is not merged yet names it in its description, on a line of its own:
+#
+#   Depends-On: OmniTrustILM/helm-charts#<number>
+#
+# The description is read only by `tests/depends_on.py` of helm-charts `main`, which
+# takes a number from it and nothing else.
+#
+# Caller example:
+#
+#   jobs:
+#     umbrella:
+#       uses: OmniTrustILM/.github/.github/workflows/charts-umbrella-render.yml@main
+#       with:
+#         chart: deploy/charts/core
+
+on:
+  workflow_call:
+    inputs:
+      chart:
+        description: "Directory of the chart in the calling repository, the one that holds its Chart.yaml. Its name must be the name of a dependency of the umbrella chart"
+        required: true
+        type: string
+      helm-version:
+        description: "Helm version to install"
+        required: false
+        type: string
+        default: v4.3.3
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    name: Umbrella render
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the chart
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: chart-repository
+          persist-credentials: false
+
+      - name: Checkout helm-charts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OmniTrustILM/helm-charts
+          ref: main
+          path: helm-charts
+          persist-credentials: false
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ inputs.helm-version }}
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+          check-latest: true
+
+      # The script comes from main, so a pull request cannot change how its own
+      # description is read.
+      - name: Select the umbrella chart
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          python helm-charts/tests/depends_on.py OmniTrustILM/helm-charts helm-charts-dependency
+          if [[ -d helm-charts-dependency ]]; then
+            echo "umbrella=helm-charts-dependency" >> "$GITHUB_ENV"
+          else
+            echo "umbrella=helm-charts" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run the render tests
+        env:
+          CHART: ${{ inputs.chart }}
+        run: |
+          chart="$GITHUB_WORKSPACE/chart-repository/${CHART%/}"
+          if [[ ! -f "$chart/Chart.yaml" ]]; then
+            echo "::error::The chart input names a directory without Chart.yaml"
+            exit 1
+          fi
+          name=$(yq '.name' "$chart/Chart.yaml")
+          if [[ ! "$name" =~ ^[a-z0-9-]+$ ]]; then
+            echo "::error::The name in Chart.yaml may hold only lower-case letters, digits and hyphens"
+            exit 1
+          fi
+          export ILM_CHART_OVERRIDES="$name=$chart"
+          echo "Rendering the umbrella chart of $umbrella with $ILM_CHART_OVERRIDES"
+          cd "$umbrella"
+          python -m pip install --only-binary :all: --require-hashes -r tests/requirements.txt
+          python -m unittest discover -s tests -p 'test_*.py' -v
