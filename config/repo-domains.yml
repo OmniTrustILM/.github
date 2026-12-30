@@ -65,6 +65,7 @@ infra:
   - debian-repository
   - development-environment
   - helm-charts
+  - helper-images
   - keycloak-optimized
   - keycloak-theme
   - messaging-rabbitmq
