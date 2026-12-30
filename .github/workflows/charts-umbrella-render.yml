@@ -99,5 +99,5 @@ jobs:
           export ILM_CHART_OVERRIDES="$name=$chart"
           echo "Rendering the umbrella chart of $umbrella with $ILM_CHART_OVERRIDES"
           cd "$umbrella"
-          python -m pip install -r tests/requirements.txt
+          python -m pip install --only-binary :all: --require-hashes -r tests/requirements.txt
           python -m unittest discover -s tests -p 'test_*.py' -v
