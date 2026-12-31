@@ -1,10 +1,11 @@
 name: Publish charts (reusable)
 
 # Reusable workflow that publishes changed Helm charts to an OCI registry and
-# signs each pushed chart by digest with cosign. A branch push publishes only
-# development versions and also moves the floating 0.0.0 tag; a tag push
-# publishes only release versions. Other changed charts are skipped and listed
-# in the job summary. When the caller names an umbrella chart, a change to any
+# signs each pushed chart by digest with cosign. A branch run publishes only
+# development versions and also moves the floating 0.0.0 tag, and only on the
+# default branch; on another branch the run fails. A tag push publishes only
+# release versions, and the tag must equal the version of every changed chart.
+# Other changed charts are skipped and listed in the job summary. When the caller names an umbrella chart, a change to any
 # other chart publishes the umbrella too, always last, because it packages copies
 # of them. A tag push fails when a chart it would publish depends on a development
 # version. The caller keeps its own triggers. To publish the umbrella by hand after a
@@ -75,6 +76,17 @@ jobs:
       CHART_DIRS: ${{ inputs.chart-dirs }}
 
     steps:
+      # Development versions and the 0.0.0 tag follow the default branch only.
+      - name: Check the branch
+        if: github.ref_type != 'tag'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo "::error::Charts are published only from $DEFAULT_BRANCH or a tag, not from $GITHUB_REF"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,7 +106,6 @@ jobs:
       - name: Set up chart-testing
         uses: helm/chart-testing-action@720270857a28afd41e2426521a7801db09e9b510 # v2.9.0
 
-      # Another branch would move the 0.0.0 tag to a build that is not on the default branch.
       - name: Select the umbrella chart
         if: inputs.publish-umbrella
         env:
@@ -221,7 +232,7 @@ jobs:
 
       # A branch publishes only development versions and a tag only release versions,
       # so the other charts are left out. On a branch that is the normal result of
-      # merging a release. On a tag it may be a forgotten version change, so it warns.
+      # merging a release. A tag that is itself a development version warns.
       - name: Select charts to publish
         if: env.changed == 'true'
         env:
@@ -234,6 +245,10 @@ jobs:
             version=$(yq ".version" < "${CHART}/Chart.yaml")
             if [[ $GITHUB_REF_TYPE == tag && $version == 0.0.0 ]]; then
               echo "::error::Chart $name has version 0.0.0, which is reserved for the develop tag"
+              exit 1
+            fi
+            if [[ $GITHUB_REF_TYPE == tag && $version != "$GITHUB_REF_NAME" ]]; then
+              echo "::error::Tag '$GITHUB_REF_NAME' does not match the version '$version' of chart $name"
               exit 1
             fi
             if [[ $GITHUB_REF_TYPE == tag && $version == *-develop ]]; then
