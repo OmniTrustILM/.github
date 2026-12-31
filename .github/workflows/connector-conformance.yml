@@ -66,10 +66,16 @@ jobs:
 
             # connector-check reads /v1 and /v2/info once. 404 is an API that the
             # connector does not have; a v1 connector can answer 500 to /v2/info.
-            status() { curl --silent --output /dev/null --max-time 5 --write-out '%{http_code}' "${URL%/}$1" || true; }
+            status() {
+              local path="$1"
+              curl --silent --output /dev/null --max-time 5 --write-out '%{http_code}' "${URL%/}$path" || true
+            }
             for ((attempt = 1; ; attempt++)); do
               answers="$(status /v1) $(status /v2/info)"
-              case "$answers" in "200 200" | "200 404" | "404 200" | "200 500") break ;; esac
+              case "$answers" in
+                "200 200" | "200 404" | "404 200" | "200 500") break ;;
+                *) ;;
+              esac
               if [ "$attempt" -eq 60 ]; then echo "::error::the connector is not ready at $URL: /v1 and /v2/info answer $answers"; exit 1; fi
               sleep 2
             done
