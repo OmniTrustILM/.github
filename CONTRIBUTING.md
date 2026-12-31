@@ -171,7 +171,9 @@ Every Helm chart, in the helm-charts repository and in a component's own reposit
 | Changed alone, after release `1.1.0` | `1.1.0-1-develop`, released as `1.1.0-1` | `1.1.0` |
 | Changed alone again | `1.1.0-2-develop`, released as `1.1.0-2` | `1.1.0` |
 
-The chart publish workflows recognize a development version by its `-develop` suffix: a branch push publishes only development versions, and a release tag publishes only release versions. A changed chart with the other kind of version is skipped: the run passes and lists the chart in its job summary. In a repository with its own publish workflow, such as operator, the run fails instead.
+The chart publish workflows recognize a development version by its `-develop` suffix: a branch publishes only development versions, and only when it is the default branch, and a release tag publishes only release versions. On the default branch, a changed chart with a release version is skipped: the run passes and lists the chart in its job summary. In a repository with its own publish workflow, such as operator, the run fails instead. A release tag must equal the `version` of every chart that changed since the previous tag, or the run fails and publishes nothing.
+
+`charts-publish.yml` stamps no `appVersion`: `Chart.yaml` is its only source, so a `-develop` chart whose application release does not exist yet needs `image.tag` set at install.
 
 A release version may depend only on release versions. The shared workflows refuse a chart with a release version while a dependency in its `Chart.yaml` or `Chart.lock` has a `-develop` version or `0.0.0`, so release the dependency first. They also refuse one that has dependencies but no `Chart.lock`.
 
@@ -184,6 +186,6 @@ Release the charts in this order, each only when it changed:
 
 No other chart depends on a chart in helm-charts.
 
-To release, drop the `-develop` suffix from the chart's `version` and keep `appVersion` at the application release, as the table shows. Make this change in a pull request from a branch whose name starts with `release`, such as `release/1.1.0`: the chart test accepts a release version only there. After it merges, push the release tag on the merge commit; the tag publishes the chart. The branch push of that commit publishes nothing for the chart, which is expected. A tag pushed while the chart still has a `-develop` version does not publish it either; the shared workflow shows a warning on the run, so check the run after tagging. In a component's own repository, a chart-only release `1.1.0-1` needs its own tag, which also publishes an application image with that tag.
+To release, drop the `-develop` suffix from the chart's `version` and keep `appVersion` at the application release, as the table shows. Make this change in a pull request from a branch whose name starts with `release`, such as `release/1.1.0`: the chart test accepts a release version only there. After it merges, push the release tag on the merge commit; the tag publishes the chart. The branch push of that commit publishes nothing for the chart, which is expected. A tag pushed while the chart still has a `-develop` version, or any other version than the tag, publishes nothing: the shared workflow fails the run, so check the run after tagging. In a component's own repository, a chart-only release `1.1.0-1` needs its own tag, which also publishes an application image with that tag.
 
 In SemVer, `1.1.0-1` is a pre-release and sorts below `1.1.0`. Helm skips pre-releases unless asked for one, so installing or upgrading without `--version` takes `1.1.0`, not the chart-only release; give `--version 1.1.0-1` to get it.
