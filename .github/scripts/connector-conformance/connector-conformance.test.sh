@@ -13,8 +13,8 @@ trap 'rm -rf "$tmp"' EXIT
 fail=0
 
 mkdir "$tmp/bin"
-# Each stub logs its call. curl gets an HTTP error before its ANSWER_AFTER-th
-# call, which only --fail turns into a failure.
+# Each stub logs its call. curl prints the status of an endpoint: 503 before its
+# V1_AFTER-th or V2_AFTER-th call, then V1 or V2.
 cat > "$tmp/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 echo "docker $*" >> "$CALLS"
@@ -23,7 +23,12 @@ STUB
 cat > "$tmp/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 echo "curl ${*: -1}" >> "$CALLS"
-[[ " $* " != *" --fail "* || "$(grep -c '^curl' "$CALLS")" -ge "${ANSWER_AFTER:-1}" ]] || exit 22
+case "${*: -1}" in
+  */v1) after="${V1_AFTER:-1}" status="${V1:-404}" ;;
+  */v2/info) after="${V2_AFTER:-1}" status="${V2:-200}" ;;
+esac
+[ "$(grep -cxF "curl ${*: -1}" "$CALLS")" -ge "$after" ] || status=503
+printf '%s' "$status"
 STUB
 printf '#!/bin/sh\n' > "$tmp/bin/sleep"
 chmod +x "$tmp/bin/"*
@@ -40,7 +45,7 @@ expect() {
   : > "$tmp/output"; : > "$tmp/calls"
   out="$(cd "$tmp" && env PATH="$tmp/bin:$PATH" CALLS="$tmp/calls" GITHUB_OUTPUT="$tmp/output" \
     GITHUB_WORKSPACE=/work RUNNER_TEMP="$tmp" "$@" bash -e -c "$script" 2>&1)" || got=fail
-  out+=$'\n'"$(cat "$tmp/output" "$tmp/calls")"
+  out+=$'\n'"$(cat "$tmp/output" "$tmp/calls")"$'\n'
   [[ "$out" == *"${text#!}"* ]] && found=yes
   if [[ "$got" == "$want" && ( "$text" == !* && "$found" == no || "$text" != !* && "$found" == yes ) ]]; then
     echo "ok   $name"
@@ -57,9 +62,14 @@ expect "no Compose file keeps the given URL" pass "$start" "url=http://example.c
 expect "a Compose file is built and started" pass "$start" "docker compose --file connector.yaml up --build --detach --wait" "$file" URL=
 expect "a Compose file has a default URL" pass "$start" "url=http://127.0.0.1:8080" "$file" URL=
 expect "a given URL wins over the default" pass "$start" "url=http://127.0.0.1:9000" "$file" URL=http://127.0.0.1:9000
-expect "a slow connector is waited for" pass "$start" "url=http://127.0.0.1:8080" "$file" URL= ANSWER_AFTER=5
-expect "a connector that serves only v1 is found" pass "$start" "curl http://127.0.0.1:8080/v1" "$file" URL= ANSWER_AFTER=2
-expect "a connector that never answers fails" fail "$start" "does not answer at http://127.0.0.1:8080" "$file" URL= ANSWER_AFTER=1000
+poll=$'curl http://127.0.0.1:8080/v1\ncurl http://127.0.0.1:8080/v2/info\n'
+expect "a slow connector is waited for" pass "$start" "$poll$poll$poll" "$file" URL= V1_AFTER=3 V2_AFTER=3
+expect "a slow v1 of a dual connector is waited for" pass "$start" "$poll$poll" "$file" URL= V1=200 V1_AFTER=2
+expect "a slow v2 of a dual connector is waited for" pass "$start" "$poll$poll" "$file" URL= V1=200 V2_AFTER=2
+expect "a connector that serves only v1 is found" pass "$start" "!$poll$poll" "$file" URL= V1=200 V2=404
+expect "a v1 connector that answers 500 to v2 is found" pass "$start" "!$poll$poll" "$file" URL= V1=200 V2=500
+expect "a connector that never answers fails" fail "$start" "not ready at http://127.0.0.1:8080: /v1 and /v2/info answer 503 503" "$file" URL= V1_AFTER=1000 V2_AFTER=1000
+expect "a server that is no connector fails" fail "$start" "answer 404 404" "$file" URL= V2=404
 expect "a failed start fails" fail "$start" "!url=" "$file" URL= DOCKER_EXIT=1
 
 check="Run connector-check"
