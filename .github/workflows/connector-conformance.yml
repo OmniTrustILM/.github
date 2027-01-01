@@ -118,7 +118,7 @@ jobs:
 
       - name: Report findings
         if: steps.check.outputs.exit-code == '0' || steps.check.outputs.exit-code == '1'
-        uses: OmniTrustILM/.github/.github/actions/connector-conformance-summary@main
+        uses: OmniTrustILM/.github/.github/actions/connector-conformance-summary@e7dc5e44f75adf0c5aab6b9effed5a790d9eb9b1 # main
         with:
           report: ${{ runner.temp }}/findings.json
 

@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   publish:
-    uses: OmniTrustILM/.github/.github/workflows/charts-publish.yml@main
+    uses: OmniTrustILM/.github/.github/workflows/charts-publish.yml@e7dc5e44f75adf0c5aab6b9effed5a790d9eb9b1 # main
     secrets:
       HELM_USERNAME: ${{ secrets.CONTAINER_REGISTRY_USERNAME }}
       HELM_PASSWORD: ${{ secrets.CONTAINER_REGISTRY_PASSWORD }}
