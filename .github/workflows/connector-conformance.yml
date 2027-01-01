@@ -5,6 +5,9 @@ name: Connector conformance (reusable)
 # repository, writes the findings to the job summary and annotates the files.
 # In report mode the job never fails on findings; enforce mode fails on errors.
 # A tool or usage error (exit code 2 or anything unexpected) always fails the job.
+#
+# When the repository has the Compose file of connector-compose-file, the job
+# starts it first and also compares the descriptor with the running connector.
 
 on:
   workflow_call:
@@ -28,10 +31,15 @@ on:
         type: string
         default: report
       connector-url:
-        description: "Base URL of a running connector, without credentials (it appears in the job log); when set, passed as --url"
+        description: "Base URL of a running connector, without credentials (it appears in the job log); when set, passed as --url. Empty is http://127.0.0.1:8080 when connector-compose-file exists"
         required: false
         type: string
         default: ""
+      connector-compose-file:
+        description: "Docker Compose file that builds and starts the connector and what it needs, and publishes the connector's port. A repository without this file is checked without a running connector"
+        required: false
+        type: string
+        default: .github/connector-conformance.compose.yaml
 
 permissions:
   contents: read
@@ -46,6 +54,40 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Start the connector
+        id: connector
+        env:
+          CONNECTOR_COMPOSE_FILE: ${{ inputs.connector-compose-file }}
+          URL: ${{ inputs.connector-url }}
+        run: |
+          if [ -f "$CONNECTOR_COMPOSE_FILE" ]; then
+            URL="${URL:-http://127.0.0.1:8080}"
+            docker compose --file "$CONNECTOR_COMPOSE_FILE" up --build --detach --wait --wait-timeout 300
+
+            # connector-check reads /v1 and /v2/info once. 404 is an API that the
+            # connector does not have; a v1 connector can answer 500 to /v2/info.
+            status() {
+              local path="$1"
+              curl --silent --output /dev/null --max-time 5 --write-out '%{http_code}' "${URL%/}$path" || true
+            }
+            for ((attempt = 1; ; attempt++)); do
+              answers="$(status /v1) $(status /v2/info)"
+              case "$answers" in
+                "200 200" | "200 404" | "404 200" | "200 500") break ;;
+                *) ;;
+              esac
+              if [ "$attempt" -eq 60 ]; then echo "::error::the connector is not ready at $URL: /v1 and /v2/info answer $answers"; exit 1; fi
+              sleep 2
+            done
+          fi
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+
+      - name: Show the connector log
+        if: failure() && steps.connector.outcome == 'failure'
+        env:
+          CONNECTOR_COMPOSE_FILE: ${{ inputs.connector-compose-file }}
+        run: docker compose --file "$CONNECTOR_COMPOSE_FILE" logs --tail 200
+
       - name: Run connector-check
         id: check
         env:
@@ -53,20 +95,22 @@ jobs:
           VERSION: ${{ inputs.check-version }}
           RULES: ${{ inputs.rules-version }}
           MODE: ${{ inputs.mode }}
-          URL: ${{ inputs.connector-url }}
+          URL: ${{ steps.connector.outputs.url }}
         run: |
           case "$MODE" in
             report | enforce) ;;
             *) echo "::error::mode must be report or enforce, got '$MODE'"; exit 1 ;;
           esac
 
+          options=(--rm -v "$GITHUB_WORKSPACE:/repo:ro")
           args=(check --rules "$RULES" --format json)
           if [ -n "$URL" ]; then
+            options+=(--network host)
             args+=(--url "$URL")
           fi
 
           set +e
-          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" "$IMAGE:$VERSION" "${args[@]}" /repo > "$RUNNER_TEMP/findings.json"
+          docker run "${options[@]}" "$IMAGE:$VERSION" "${args[@]}" /repo > "$RUNNER_TEMP/findings.json"
           rc=$?
           set -e
           echo "connector-check exited with $rc"
